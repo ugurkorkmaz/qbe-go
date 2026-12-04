@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -32,7 +33,8 @@ func CopyProp(f *ir.Function) {
 				if ins.Op == ir.Ocopy && ins.To.IsTmp() && ins.Arg[0].IsTmp() {
 					oldRef := ins.To.Val
 					newRef := findRoot(ins.Arg[0], cpy)
-					if cpy[oldRef] != newRef {
+					// Do not create a cycle such as a -> b -> a.
+					if cpy[oldRef] != newRef && !wouldCycle(ins.To, newRef, cpy) {
 						cpy[oldRef] = newRef
 						changed = true
 					}
@@ -53,7 +55,7 @@ func CopyProp(f *ir.Function) {
 				}
 				if redundant {
 					oldRef := p.To.Val
-					if cpy[oldRef] != root {
+					if cpy[oldRef] != root && !wouldCycle(p.To, root, cpy) {
 						cpy[oldRef] = root
 						changed = true
 					}
@@ -105,17 +107,52 @@ func CopyProp(f *ir.Function) {
 			b.Jmp.Arg = findRoot(b.Jmp.Arg, cpy)
 		}
 	}
+
+	// Removing copies changes live ranges. Recompute liveness before the
+	// spill pass uses b.In/b.Out.
+	analysis.Liveness(f)
 }
 
 // findRoot follows the copy map until it reaches a value that maps to
-// itself. Non-temporary references are already roots.
+// itself. Non-temporary references are already roots. The iteration cap makes
+// a malformed/cyclic map safe: such a copy is left unchanged.
 func findRoot(r ir.Ref, cpy []ir.Ref) ir.Ref {
 	if !r.IsTmp() {
 		return r
 	}
 	root := r
-	for cpy[root.Val] != root {
-		root = cpy[root.Val]
+	for n := 0; n <= len(cpy); n++ {
+		next := cpy[root.Val]
+		if next == root {
+			return root
+		}
+		if !next.IsTmp() {
+			return next
+		}
+		root = next
 	}
-	return root
+	return r
+}
+
+// wouldCycle reports whether adding from -> to would create a cycle. For
+// example, if to eventually leads back to from, the copy is not propagated.
+func wouldCycle(from, to ir.Ref, cpy []ir.Ref) bool {
+	if !to.IsTmp() {
+		return false
+	}
+	cur := to
+	for n := 0; n <= len(cpy); n++ {
+		if cur == from {
+			return true
+		}
+		next := cpy[cur.Val]
+		if next == cur {
+			return false
+		}
+		if !next.IsTmp() {
+			return false
+		}
+		cur = next
+	}
+	return true
 }

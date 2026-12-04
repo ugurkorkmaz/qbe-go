@@ -107,6 +107,63 @@ func TestDCEKeepsCrossBlockDefinitions(t *testing.T) {
 	}
 }
 
+// TestGVNRemovesRedundantExpression checks that two identical arithmetic
+// expressions are reduced to one.
+func TestGVNRemovesRedundantExpression(t *testing.T) {
+	b := builder.NewBuilder("gvn")
+	b.Block("start")
+	x := b.Param(ir.Kw, "x")
+	y := b.Param(ir.Kw, "y")
+	_ = b.Add(ir.Kw, x, y)
+	second := b.Add(ir.Kw, x, y)
+	b.Ret(ir.Kw, second)
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+	opt.DCE(f)
+
+	adds := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oadd {
+				adds++
+			}
+		}
+	}
+	if adds != 1 {
+		t.Fatalf("expected one add after GVN, got %d", adds)
+	}
+}
+
+// TestGVNDoesNotCSEAcrossStore makes sure GVN does not merge two loads around
+// a store. Without alias analysis, the second load may observe a new value.
+func TestGVNDoesNotCSEAcrossStore(t *testing.T) {
+	b := builder.NewBuilder("gvn_load")
+	b.Block("start")
+	p := b.Param(ir.Kl, "p")
+	first := b.Load(ir.Kw, p)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, ir.NewInt(7), p, ir.Undef)
+	second := b.Load(ir.Kw, p)
+	b.Ret(ir.Kw, b.Add(ir.Kw, first, second))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 2 {
+		t.Fatalf("expected both loads to survive, got %d", loads)
+	}
+}
+
 func TestPhiElimParallelCopies(t *testing.T) {
 	b := builder.NewBuilder("swap")
 	start := b.Block("start")

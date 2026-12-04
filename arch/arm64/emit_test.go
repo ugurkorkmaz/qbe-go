@@ -21,6 +21,7 @@ func compileWithGlobals(t *testing.T, f *ir.Function, tgt *arm64.ARM64Target, gl
 	var buf bytes.Buffer
 	tgt.Out = &buf
 	analysis.SSA(f)
+	tgt.Simplify(f)
 	codegen.Spill(f, tgt)
 	tgt.ABI0(f)
 	codegen.NewRegAllocator(f, tgt).Allocate()
@@ -305,6 +306,22 @@ func TestAppleSymbolPrefix(t *testing.T) {
 	assertContains(t, asm, "adrp x")
 	assertContains(t, asm, "_msg@PAGE")
 	assertContains(t, asm, "_msg@PAGEOFF")
+}
+
+// TestAddressFolding checks that add-constant + load becomes a single load
+// with a folded offset.
+func TestAddressFolding(t *testing.T) {
+	b := builder.NewBuilder("addr_fold")
+	b.Block("start")
+	p := b.Param(ir.Kl, "p")
+	a := b.Tmp("a", ir.Kl)
+	b.Ins(ir.Oadd, ir.Kl, a, p, ir.NewInt(4), ir.Undef)
+	v := b.Load(ir.Kw, a)
+	b.Ret(ir.Kw, v)
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "ldr w")
+	assertContains(t, asm, ", #4]")
 }
 
 func TestFloatAddUsesFadd(t *testing.T) {

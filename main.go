@@ -90,6 +90,7 @@ func main() {
 
 		// Target-specific peepholes and generic optimizations.
 		target.Simplify(f)
+		opt.GVN(f)
 		opt.DCE(f)
 		opt.PhiElim(f)
 

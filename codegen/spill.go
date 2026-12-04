@@ -3,6 +3,7 @@ package codegen
 import (
 	"sort"
 
+	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/util"
@@ -38,6 +39,12 @@ func Spill(f *ir.Function, target arch.Target) {
 		f.Temps[i].Slot = -1
 	}
 
+	// FillLoop weights hot blocks; FillCost turns those weights into a spill
+	// priority. Without this, all costs are zero and spill choices are
+	// arbitrary.
+	analysis.FillLoop(f)
+	analysis.FillCost(f)
+
 	// The ARM64 register allocator reserves x15-x17 for emitter scratch
 	// registers and x18/x29/x30 are not allocatable. Leave one extra GPR
 	// of headroom for ABI copies and address temporaries. FPRs v30/v31
@@ -45,8 +52,8 @@ func Spill(f *ir.Function, target arch.Target) {
 	// These limits are intentionally conservative. The allocator has more
 	// physical registers available, but ABI copies and address temporaries
 	// can consume a few extra registers after this pass.
-	const allocGPR = 16
-	const allocFPR = 24
+	const allocGPR = 22
+	const allocFPR = 28
 
 	// Values that are live across a call cannot stay in caller-saved
 	// registers. Spill them unconditionally so the call cannot clobber them.

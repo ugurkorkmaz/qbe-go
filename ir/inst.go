@@ -25,6 +25,11 @@ type Instruction struct {
 	// lower it to a flag-setting compare + conditional branch instead of
 	// materializing a 0/1 value.
 	FuseCmp bool
+
+	// Off is a byte offset folded into a load/store address.
+	// For example, "add %p, 8; load %a" can become "load %a+8" by setting
+	// Arg[0]=%p and Off=8. Non-memory instructions leave it at zero.
+	Off int32
 }
 
 // Phi is an SSA phi node. It selects one argument based on the predecessor

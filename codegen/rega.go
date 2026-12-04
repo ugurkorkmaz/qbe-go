@@ -254,24 +254,25 @@ func (ra *RegAllocator) assign(state *RegState, tid uint32, fav int, calleeSaved
 	cls := ra.F.Temps[tid].Cls
 	var regs []int
 	if cls.IsFloat() {
-		// v8-v15 are callee-saved; prefer them so values live across calls
-		// survive. v30/v31 are emitter scratch registers.
+		// Prefer caller-saved FPRs first. Values live across calls were
+		// already spilled by the spill pass, so using v8-v15 would only add
+		// unnecessary save/restore traffic. v30/v31 are emitter scratch.
 		fpr0 := ra.Target.FPR0()
-		for r := 8; r <= 15; r++ {
+		for r := 16; r <= 29; r++ {
 			regs = append(regs, fpr0+r)
 		}
 		for r := 0; r <= 7; r++ {
 			regs = append(regs, fpr0+r)
 		}
-		for r := 16; r <= 29; r++ {
+		for r := 8; r <= 15; r++ {
 			regs = append(regs, fpr0+r)
 		}
 	} else {
-		// Priority: callee-saved (x19-x28), then caller-saved x8-x13,
-		// then argument registers x0-x7. x14-x17 are emitter scratch
-		// registers, x18 is reserved by the platform ABI, and x29/x30
-		// are the frame pointer and link register.
-		regs = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4, 5, 6, 7}
+		// Prefer caller-saved registers. Call-live values are spilled before
+		// allocation, so avoiding callee-saved first reduces prologue and
+		// epilogue save/restore code. x14-x17 are emitter scratch, x18 is
+		// reserved by the platform ABI, and x29/x30 are FP/LR.
+		regs = []int{8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4, 5, 6, 7, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28}
 	}
 	if fav != -1 && fav != forbidden && !state.Live.Has(uint32(fav)) {
 		return ra.takeReg(state, tid, fav)

@@ -64,8 +64,13 @@ func GVN(f *ir.Function) {
 				continue
 			}
 
-			// Check if this expression was already computed
-			if !ins.To.IsUndef() && !ins.HasSideEffects() {
+			// Check if this expression was already computed.
+			//
+			// Loads are deliberately excluded: without alias analysis, two
+			// loads with the same address are not necessarily equal after a
+			// store, call, blit, or TLS access. CSE'ing them can change
+			// program behavior.
+			if !ins.To.IsUndef() && !ins.HasSideEffects() && !isMemoryRead(ins.Op) {
 				expr := formatInsExpr(ins)
 				if canonical, ok := valueTable[expr]; ok {
 					replacements[ins.To.Val] = canonical
@@ -126,6 +131,17 @@ func formatPhiExpr(p *ir.Phi, replacements []ir.Ref) string {
 	// use 'phi' + sorted args if we don't care about block order (we do, usually)
 	// For now, Phis are only redundant if they are identical including blocks.
 	return fmt.Sprintf("phi:%d:%v:%v", p.Cls, p.Args, p.Blks)
+}
+
+// isMemoryRead reports whether an opcode reads memory. GVN does not CSE these
+// until the backend has a proper alias analysis.
+func isMemoryRead(op ir.Opcode) bool {
+	switch op {
+	case ir.Oload, ir.Oloadsb, ir.Oloadub, ir.Oloadsh, ir.Oloaduh,
+		ir.Oloadsw, ir.Oloaduw:
+		return true
+	}
+	return false
 }
 
 func isCommutative(op ir.Opcode) bool {
