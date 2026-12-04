@@ -82,8 +82,8 @@ func GVN(f *ir.Function) {
 				clobberAll(mem)
 			}
 			if isStore(ins.Op) {
-				if root, ok := alias.storeRoot(ins); ok {
-					clobberRoot(mem, root)
+				if root, off, width, ok := alias.storeLoc(ins); ok {
+					clobberStore(mem, root, off, width)
 				} else {
 					clobberAll(mem)
 				}

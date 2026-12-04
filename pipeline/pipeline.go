@@ -25,6 +25,9 @@ type Options struct {
 	// DisableVerification skips structural and SSA verification between
 	// stages. Verification is enabled by default.
 	DisableVerification bool
+	// Debug, when non-nil, receives the IR after each pipeline stage. It is
+	// intended for diagnostics and should not retain or mutate the function.
+	Debug func(stage string, f *ir.Function)
 }
 
 // CompileSSA parses QBE SSA source and emits it through target.
@@ -84,28 +87,39 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 	if err := verify("prepare", f, ssa, opts); err != nil {
 		return err
 	}
+	debugStage(opts, "prepare", f)
 
 	if !opts.DisableOptimizations {
 		target.Simplify(f)
 		if err := verify("simplify", f, ssa, opts); err != nil {
 			return err
 		}
+		debugStage(opts, "simplify", f)
 		opt.SCCP(f)
 		if err := verify("SCCP", f, ssa, opts); err != nil {
 			return err
 		}
+		debugStage(opts, "SCCP", f)
 		opt.GVN(f)
 		if err := verify("GVN", f, ssa, opts); err != nil {
 			return err
 		}
+		debugStage(opts, "GVN", f)
+		opt.MemoryOpt(f)
+		if err := verify("memory optimization", f, ssa, opts); err != nil {
+			return err
+		}
+		debugStage(opts, "memory optimization", f)
 		opt.DCE(f)
 		if err := verify("DCE", f, ssa, opts); err != nil {
 			return err
 		}
+		debugStage(opts, "DCE", f)
 		opt.CopyProp(f)
 		if err := verify("copy propagation", f, ssa, opts); err != nil {
 			return err
 		}
+		debugStage(opts, "copy propagation", f)
 	}
 
 	// Phi elimination is part of lowering, not an optional optimization.
@@ -113,19 +127,29 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 	if err := verify("phi elimination", f, false, opts); err != nil {
 		return err
 	}
+	debugStage(opts, "phi elimination", f)
 	codegen.Spill(f, target)
 	if err := verify("spilling", f, false, opts); err != nil {
 		return err
 	}
+	debugStage(opts, "spilling", f)
 	target.ABI0(f)
 	if err := verify("ABI lowering", f, false, opts); err != nil {
 		return err
 	}
+	debugStage(opts, "ABI lowering", f)
 	codegen.NewRegAllocator(f, target).Allocate()
 	if err := verify("register allocation", f, false, opts); err != nil {
 		return err
 	}
+	debugStage(opts, "register allocation", f)
 	return nil
+}
+
+func debugStage(opts Options, stage string, f *ir.Function) {
+	if opts.Debug != nil {
+		opts.Debug(stage, f)
+	}
 }
 
 func verify(stage string, f *ir.Function, ssa bool, opts Options) error {

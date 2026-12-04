@@ -9,6 +9,7 @@ import (
 	"runtime"
 
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
+	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
@@ -28,6 +29,7 @@ func main() {
 	targetName := flag.String("t", defaultTarget, "Target architecture (arm64, arm64_apple)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	debug := flag.Bool("g", false, "Emit source line debug directives")
+	dumpIR := flag.Bool("dump-ir", false, "Dump IR after each pipeline stage to stderr")
 	flag.Parse()
 
 	if *showVersion {
@@ -35,7 +37,7 @@ func main() {
 		return
 	}
 	if flag.NArg() == 0 {
-		fmt.Printf("Usage: qbe-go [-version] [-o output.s] [-t target] <input.ssa>\n")
+		fmt.Printf("Usage: qbe-go [-version] [-g] [-dump-ir] [-o output.s] [-t target] <input.ssa>\n")
 		os.Exit(1)
 	}
 
@@ -71,7 +73,14 @@ func main() {
 	target.SourceFile = inputPath
 
 	// 3. Parse, lower, and emit through the shared backend pipeline.
-	if err := pipeline.CompileSSA(input, target); err != nil {
+	opts := pipeline.Options{}
+	if *dumpIR {
+		opts.Debug = func(stage string, f *ir.Function) {
+			fmt.Fprintf(os.Stderr, "\n### IR after %s: %s\n", stage, f.Name)
+			ir.Dump(os.Stderr, f)
+		}
+	}
+	if err := pipeline.CompileSSAWithOptions(input, target, opts); err != nil {
 		log.Fatal(err)
 	}
 }
