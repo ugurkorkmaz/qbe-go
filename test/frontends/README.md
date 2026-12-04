@@ -50,6 +50,38 @@ QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
 Each runtime case gets a 3-second timeout, CPU/file limits, and capped output.
 It uses the same safety model as the upstream QBE test corpus.
 
+## Brainfuck CLI
+
+The test-only `bfc` command compiles a `.bf` file to QBE SSA or ARM64
+assembly.
+
+```sh
+# Build once.
+go build -o /tmp/bfc ./test/frontends/bf/cmd/bfc
+
+# Brainfuck -> ARM64 assembly.
+/tmp/bfc -o hello.s test/frontends/bf/testdata/hello.bf
+
+# Assemble, link, and run. The generated $main returns 0.
+cc hello.s -o hello
+./hello
+
+# Brainfuck -> QBE SSA, then use the normal qbe-go CLI.
+/tmp/bfc -S -o hello.ssa test/frontends/bf/testdata/hello.bf
+go run . -t arm64_apple -o hello.s hello.ssa
+cc hello.s -o hello
+./hello
+```
+
+You can also avoid building the command:
+
+```sh
+go run ./test/frontends/bf/cmd/bfc -o hello.s hello.bf
+```
+
+`bfc` always targets the Apple ARM64 backend (`arm64_apple`). Use `-S` if you
+want to inspect or post-process the generated QBE IR.
+
 ## Adding a language
 
 1. Create a package under `test/frontends/<language>` that emits QBE SSA.

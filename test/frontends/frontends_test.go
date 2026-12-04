@@ -13,12 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ugurkorkmaz/qbe-go/analysis"
-	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
-	"github.com/ugurkorkmaz/qbe-go/codegen"
-	"github.com/ugurkorkmaz/qbe-go/opt"
-	"github.com/ugurkorkmaz/qbe-go/parser"
 	"github.com/ugurkorkmaz/qbe-go/test/frontends/bf"
+	"github.com/ugurkorkmaz/qbe-go/test/frontends/harness"
 )
 
 type frontendCase struct {
@@ -64,7 +60,7 @@ func TestFrontendCompile(t *testing.T) {
 	for _, tc := range frontendCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ssa := compileFrontend(t, tc)
-			asm := compileSSA(t, ssa)
+			asm := compileGenerated(t, ssa)
 			assemble(t, asm)
 		})
 	}
@@ -79,7 +75,7 @@ func TestFrontendRuntime(t *testing.T) {
 	for _, tc := range frontendCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ssa := compileFrontend(t, tc)
-			asm := compileSSA(t, ssa)
+			asm := compileGenerated(t, ssa)
 			got, err := runFrontend(t, asm, tc.stdin)
 			if err != nil {
 				t.Fatalf("run failed: %v\n%s", err, got)
@@ -113,38 +109,14 @@ func compileFrontend(t *testing.T, tc frontendCase) []byte {
 	return ssa
 }
 
-// compileSSA runs the same backend pipeline as the CLI.
-func compileSSA(t *testing.T, ssa []byte) []byte {
+// compileGenerated runs the same backend pipeline as the CLI.
+func compileGenerated(t *testing.T, ssa []byte) []byte {
 	t.Helper()
-	p := parser.NewParser(string(ssa))
-	funcs := p.Parse()
-	if err := p.Err(); err != nil {
-		t.Fatalf("parse generated SSA: %v\n%s", err, ssa)
+	asm, err := harness.CompileSSA(ssa)
+	if err != nil {
+		t.Fatalf("compile generated SSA: %v\n%s", err, ssa)
 	}
-
-	target := &arm64.ARM64Target{Apple: true}
-	var out bytes.Buffer
-	target.Out = &out
-	globals := p.GetGlobals()
-
-	for _, d := range p.GetData() {
-		target.EmitData(d)
-	}
-	for _, f := range funcs {
-		analysis.Prepare(f)
-		target.Simplify(f)
-		opt.GVN(f)
-		opt.DCE(f)
-		opt.CopyProp(f)
-		opt.PhiElim(f)
-		codegen.Spill(f, target)
-		target.ABI0(f)
-		codegen.NewRegAllocator(f, target).Allocate()
-		if err := target.Emit(f, globals); err != nil {
-			t.Fatalf("emit generated SSA: %v", err)
-		}
-	}
-	return out.Bytes()
+	return asm
 }
 
 func assemble(t *testing.T, asm []byte) {
