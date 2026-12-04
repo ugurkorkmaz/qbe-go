@@ -17,10 +17,22 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/parser"
 )
 
+// Options controls optional pipeline stages.
+type Options struct {
+	// DisableOptimizations skips target peepholes and the generic optimizer.
+	// Phi elimination and all mandatory lowering stages still run.
+	DisableOptimizations bool
+}
+
 // CompileSSA parses QBE SSA source and emits it through target.
 //
 // The caller must set target's output writer (for ARM64, target.Out).
 func CompileSSA(source []byte, target arch.Target) error {
+	return CompileSSAWithOptions(source, target, Options{})
+}
+
+// CompileSSAWithOptions is CompileSSA with explicit pipeline options.
+func CompileSSAWithOptions(source []byte, target arch.Target, opts Options) error {
 	p := parser.NewParser(string(source))
 	funcs := p.Parse()
 	if err := p.Err(); err != nil {
@@ -30,16 +42,21 @@ func CompileSSA(source []byte, target arch.Target) error {
 	if len(funcs) == 0 && len(data) == 0 {
 		return fmt.Errorf("no functions or data found in input")
 	}
-	return Compile(funcs, data, p.GetGlobals(), target)
+	return CompileWithOptions(funcs, data, p.GetGlobals(), target, opts)
 }
 
 // Compile emits data and runs every function through the lowering pipeline.
 func Compile(funcs []*ir.Function, data []*ir.Data, globals []string, target arch.Target) error {
+	return CompileWithOptions(funcs, data, globals, target, Options{})
+}
+
+// CompileWithOptions is Compile with explicit pipeline options.
+func CompileWithOptions(funcs []*ir.Function, data []*ir.Data, globals []string, target arch.Target, opts Options) error {
 	for _, d := range data {
 		target.EmitData(d)
 	}
 	for _, f := range funcs {
-		CompileFunction(f, target)
+		CompileFunctionWithOptions(f, target, opts)
 		if err := target.Emit(f, globals); err != nil {
 			return fmt.Errorf("emit %s: %w", f.Name, err)
 		}
@@ -52,11 +69,19 @@ func Compile(funcs []*ir.Function, data []*ir.Data, globals []string, target arc
 // The function must already be in SSA form. Parsed .ssa input is already SSA;
 // builder-created IR should be passed through analysis.SSA first.
 func CompileFunction(f *ir.Function, target arch.Target) {
+	CompileFunctionWithOptions(f, target, Options{})
+}
+
+// CompileFunctionWithOptions is CompileFunction with explicit pipeline options.
+func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options) {
 	analysis.Prepare(f)
-	target.Simplify(f)
-	opt.GVN(f)
-	opt.DCE(f)
-	opt.CopyProp(f)
+	if !opts.DisableOptimizations {
+		target.Simplify(f)
+		opt.GVN(f)
+		opt.DCE(f)
+		opt.CopyProp(f)
+	}
+	// Phi elimination is part of lowering, not an optional optimization.
 	opt.PhiElim(f)
 	codegen.Spill(f, target)
 	target.ABI0(f)
