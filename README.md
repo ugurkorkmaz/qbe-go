@@ -319,7 +319,7 @@ there is only one implementation of the pass order and lowering contract.
 | `opt.PhiElim` | Replaces phi nodes with parallel copies on CFG edges, creating critical-edge blocks when necessary. |
 | `codegen.Spill` | Rewrites high-pressure temporaries to frame slots using loop-depth-aware costs. |
 | `target.ABI0` | Lowers parameters, calls, returns, aggregates, variadics, `env`, and TLS to the target calling convention. |
-| `codegen.RegAllocator` | Maps remaining temporaries to physical registers, using cross-block hints and copy coalescing. |
+| `codegen.RegAllocator` | Builds a global interference graph, coalesces copy-related live ranges, and colors temporaries into physical registers. |
 | `target.Emit` | Emits ARM64 instructions, frame prologue/epilogue, data, and symbol references. |
 
 ### Pipeline contract
@@ -330,10 +330,13 @@ The order matters:
   SSA values and phis.
 - Use `analysis.SSA` for IR built manually through `builder.Builder`.
 - Run `CopyProp` **before** `PhiElim`; phi elimination creates parallel copies
-  whose semantics a global copy map cannot safely rewrite.
+  whose semantics a global copy map cannot safely rewrite. `PhiElim` itself
+  emits direct copies for independent sources and snapshots only for swaps or
+  cycles.
 - Run `Spill` before `ABI0`, because spilling rewrites high-level temporaries.
 - Run `ABI0` before register allocation, because ABI lowering introduces
-  physical-register moves and frame locations.
+  physical-register moves and frame locations. The allocator models those
+  physical registers as precolored live ranges.
 - The pipeline verifies structural IR after every stage and strict SSA
   invariants while the function is still in SSA form. Set
   `pipeline.Options{DisableVerification: true}` only when profiling the
@@ -592,25 +595,35 @@ target's safe register budget into frame slots.
   size.
 - Reloads are cached within a block until a call or redefinition, avoiding
   repeated loads of the same slot.
-- Call-live values are spilled because calls may clobber caller-saved
-  registers.
+- Values live across calls or TLS lookups stay in callee-saved registers when
+  they fit. Only the excess over the 10-GPR / 8-FPR callee-saved budget is
+  spilled.
 - The allocator's safe limits are currently **22 GPRs** and **28 FPRs**.
+- Boundary pressure compares `In` and `Out` separately instead of summing
+  them. Loop headers often have disjoint loop-carried inputs and next values,
+  and the instruction-level limit still catches real peaks inside a block.
 - Spill code handles large frame offsets, jump arguments, and pressure at block
   boundaries.
 
 ### Register allocation
 
-`codegen.RegAllocator` is a local backward-scan allocator with cross-block
-hints:
+`codegen.RegAllocator` is a global interference-graph allocator:
 
-- Values live across blocks inherit preferred registers through `GlobalTR`.
-- Copy coalescing tries to keep a copy source and destination together.
-- Caller-saved registers are preferred for values that do not cross calls, which
-  reduces unnecessary callee-save prologue/epilogue traffic.
-- Callee-saved GPR/FPR usage is recorded so the emitter can save and restore the
-  correct registers.
-- Block-entry fixups handle cases where an incoming value cannot stay in its
-  preferred register.
+- Liveness is computed over the whole CFG, so a value has one color for its
+  complete live range instead of a block-local hint per boundary.
+- Copy-related temporaries are coalesced before coloring when their live ranges
+  do not interfere. This removes ABI move chains, snapshot copies, and
+  loop-carried copies without consuming extra registers.
+- Fixed ABI registers are modeled as precolored live ranges. Physical liveness
+  covers incoming parameter registers, call argument registers up to the call,
+  return registers, and TLS clobbering.
+- Values live across calls or TLS lookups are restricted to callee-saved
+  registers.
+- Groups are colored with a DSATUR-style heuristic. Copy preferences and
+  caller-saved registers are preferred when they are legal, reducing
+  callee-save prologue/epilogue traffic.
+- Self-copies left after coloring are removed. Callee-saved usage is collected
+  from the rewritten IR so only registers that actually appear are saved.
 
 ### Emission
 
@@ -638,7 +651,7 @@ The default pipeline is designed around correctness first, then code size.
 | `opt.MemoryOpt` | Yes | Block-local store-to-load forwarding and dead-store elimination. |
 | `opt.DCE` | Yes | Remove pure instructions whose results are unused. |
 | `opt.CopyProp` | Yes | Collapse single-definition copy chains and redundant phis. Must run before `PhiElim`. |
-| `opt.PhiElim` | Yes | Replaces phis with parallel copies on CFG edges, including critical-edge splitting. Self-assignments are dropped. |
+| `opt.PhiElim` | Yes | Replaces phis with copies on CFG edges, using direct copies for independent sources and snapshots for swaps/cycles. Self-assignments are dropped. |
 | `opt.SCCP` | Yes | Sparse constant propagation for integer operations, copies, and comparisons, plus constant branch folding and unreachable-block removal. |
 | `opt.Fold` | Helper | Constant-folding helpers used by optimization code. |
 
@@ -663,13 +676,19 @@ on the test workloads:
 
 | Workload | Before | After |
 |---|---:|---:|
-| `sum` | 26 ins / 522 B | 18 ins / 355 B |
-| `fib` | 50 ins / 992 B | 42 ins / 812 B |
-| `mandel` | 152 ins / 3040 B | 117 ins / 2355 B |
-| `spill1` | 226 ins / 4448 B | 170 ins / 3195 B |
+| `sum` | 25 ins / 460 B | 22 ins / 423 B |
+| `mandel` | 115 ins / 2310 B | 97 ins / 1990 B |
+| `collatz` | 69 ins / 1327 B | 62 ins / 1245 B |
+| `spill1` | 170 ins / 3195 B | 84 ins / 1434 B |
+| `tls` | 226 ins / 4409 B | 202 ins / 3981 B |
+| `strspn` | 61 ins / 1269 B | 59 ins / 1256 B |
 
-The improvements come from caller-saved register preference, loop-aware
-spilling, GVN, address folding, copy propagation, and `madd`/`msub` fusion.
+The `spill1` reduction comes from emitting its loop-carried copies directly,
+coalescing them into one register per value, and keeping all 17 values in
+registers with no stack spills. The other wins come from global coalescing,
+keeping call-live values in callee-saved registers, caller-saved preference for
+short-lived values, GVN, address folding, copy propagation, and `madd`/`msub`
+fusion.
 
 ---
 
@@ -840,10 +859,10 @@ below are from an Apple M1 development machine running Go 1.27.4.
 
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
-| `BenchmarkParseMandel` | ≈ 65.7 µs/op | 45.8 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 317 µs/op | 261 KB/op | 2,678 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 422 µs/op | 353 KB/op | 2,733 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 63.7 µs/op | 74.1 KB/op | 511 allocs/op |
+| `BenchmarkParseMandel` | ≈ 66.0 µs/op | 45.8 KB/op | 151 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 288 µs/op | 234 KB/op | 2,332 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 244 µs/op | 199 KB/op | 1,856 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 78.6 µs/op | 90.1 KB/op | 767 allocs/op |
 
 The benchmark workloads cover:
 

@@ -10,4 +10,8 @@
 // Spill runs before ABI lowering because it rewrites high-level temporaries.
 // ABI lowering then maps arguments and return values to physical registers
 // and frame locations.
+//
+// Register allocation builds a global interference graph and coalesces
+// copy-related live ranges before coloring. ABI registers are precolored from
+// physical liveness, including call argument registers and TLS clobbers.
 package codegen

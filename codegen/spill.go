@@ -13,7 +13,8 @@ import (
 // limits.
 //
 // The pass:
-//  1. marks values live across calls;
+//  1. spills the excess of values live across calls over the callee-saved
+//     budget;
 //  2. limits register pressure block by block;
 //  3. reuses frame slots for spilled values with disjoint live ranges;
 //  4. rewrites definitions/uses into stores, loads, and cached reloads.
@@ -27,8 +28,10 @@ func Spill(f *ir.Function, target arch.Target) {
 
 	const allocGPR = 22
 	const allocFPR = 28
+	const callLiveGPR = 10 // x19-x28
+	const callLiveFPR = 8  // v8-v15
 
-	markLiveAcrossCalls(f)
+	spillCallLiveOverflow(f, callLiveGPR, callLiveFPR)
 
 	masks := [2]util.BitSet{
 		util.NewBitSet(f.NTmp),
@@ -228,39 +231,69 @@ func constantInt(f *ir.Function, r ir.Ref) int {
 	return -1
 }
 
-func markLiveAcrossCalls(f *ir.Function) {
+// spillCallLiveOverflow keeps the accurate set of values live across calls or
+// TLS lookups within the callee-saved budget. Keeping a call-live value in a
+// callee-saved register is usually cheaper than spilling it, but a function
+// with many simultaneous call-live values still has to spill the excess.
+func spillCallLiveOverflow(f *ir.Function, gprLimit, fprLimit int) {
 	for _, b := range f.Blocks {
-		for callIdx := range b.Ins {
-			op := b.Ins[callIdx].Op
-			if op != ir.Ocall && op != ir.Otlsaddr {
-				continue
+		live := util.NewBitSet(f.NTmp)
+		live.Copy(b.Out)
+		if b.Jmp.Arg.IsTmp() {
+			live.Set(b.Jmp.Arg.Val)
+		}
+
+		for j := len(b.Ins) - 1; j >= 0; j-- {
+			ins := &b.Ins[j]
+			if ins.Op == ir.Ocall || ins.Op == ir.Otlsaddr {
+				spillCallExcess(f, &live, ins.To, gprLimit, fprLimit)
 			}
-			usedAfter := make(map[uint32]bool)
-			for j := callIdx + 1; j < len(b.Ins); j++ {
-				for _, arg := range b.Ins[j].Arg {
-					if arg.IsTmp() {
-						usedAfter[arg.Val] = true
-					}
-				}
+			if ins.To.IsTmp() {
+				live.Clear(ins.To.Val)
 			}
-			if b.Jmp.Arg.IsTmp() {
-				usedAfter[b.Jmp.Arg.Val] = true
-			}
-			for t := uint32(0); t < f.NTmp; t++ {
-				if b.Out.Has(t) {
-					usedAfter[t] = true
-				}
-			}
-			callTo := b.Ins[callIdx].To
-			for t := range usedAfter {
-				if callTo.IsTmp() && t == callTo.Val {
-					continue
-				}
-				if int(t) < len(f.Temps) && f.Temps[t].Slot == -1 {
-					f.Temps[t].Slot = 0
+			for _, arg := range ins.Arg {
+				if arg.IsTmp() {
+					live.Set(arg.Val)
 				}
 			}
 		}
+	}
+}
+
+func spillCallExcess(f *ir.Function, live *util.BitSet, callTo ir.Ref, gprLimit, fprLimit int) {
+	var gpr, fpr []uint32
+	for t := uint32(0); t < f.NTmp; t++ {
+		if !live.Has(t) || f.Temps[t].Slot != -1 {
+			continue
+		}
+		if callTo.IsTmp() && callTo.Val == t {
+			// A call result is produced at the call, not live across it.
+			continue
+		}
+		if f.Temps[t].Cls.IsFloat() {
+			fpr = append(fpr, t)
+		} else {
+			gpr = append(gpr, t)
+		}
+	}
+
+	spillLowCost(f, gpr, gprLimit)
+	spillLowCost(f, fpr, fprLimit)
+}
+
+func spillLowCost(f *ir.Function, temps []uint32, limit int) {
+	if len(temps) <= limit {
+		return
+	}
+	sort.Slice(temps, func(i, j int) bool {
+		ci, cj := f.Temps[temps[i]].Cost, f.Temps[temps[j]].Cost
+		if ci != cj {
+			return ci < cj
+		}
+		return temps[i] < temps[j]
+	})
+	for _, t := range temps[:len(temps)-limit] {
+		f.Temps[t].Slot = 0
 	}
 }
 
@@ -353,9 +386,27 @@ func spillBoundaryPressure(f *ir.Function, masks [2]util.BitSet, limits [2]int) 
 			out := util.NewBitSet(f.NTmp)
 			out.Copy(b.Out)
 			out.Intersect(masks[m])
+
+			// Values already spilled, for example because they cross a call,
+			// do not consume the block-boundary register budget.
+			for t := uint32(0); t < f.NTmp; t++ {
+				if f.Temps[t].Slot != -1 {
+					in.Clear(t)
+					out.Clear(t)
+				}
+			}
 			out.Diff(in)
 
-			excess := int(in.Count()) + int(out.Count()) - limits[m]
+			// In and Out are live at opposite ends of the block, not at the
+			// same program point. Summing them over-counts loop headers,
+			// where the loop-carried inputs and the next values are often
+			// disjoint register lifetimes. The instruction-level limit below
+			// still catches any true peak inside the block.
+			words := int(in.Count())
+			if w := int(out.Count()); w > words {
+				words = w
+			}
+			excess := words - limits[m]
 			if excess <= 0 {
 				continue
 			}

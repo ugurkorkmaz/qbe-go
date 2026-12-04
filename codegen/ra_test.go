@@ -48,3 +48,38 @@ func TestRegAlloc(t *testing.T) {
 		}
 	}
 }
+
+// TestRegAllocCoalescesCopyChain verifies that global coalescing removes an
+// ABI parameter copy, a chain of source copies, and the return copy.
+func TestRegAllocCoalescesCopyChain(t *testing.T) {
+	b := builder.NewBuilder("ra_copies")
+	b.Block("start")
+
+	p := b.Param(ir.Kw, "a")
+	a := b.Copy(ir.Kw, p)
+	c := b.Copy(ir.Kw, a)
+	b.Ret(ir.Kw, c)
+
+	f := b.Build()
+	target := &arm64.ARM64Target{Apple: false}
+
+	analysis.SSA(f)
+	codegen.Spill(f, target)
+	target.ABI0(f)
+	codegen.NewRegAllocator(f, target).Allocate()
+
+	copies := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Ocopy {
+				copies++
+			}
+		}
+	}
+	if copies != 0 {
+		t.Fatalf("expected the copy chain to coalesce, %d copies remain", copies)
+	}
+	if len(f.CalleeSaved) != 0 {
+		t.Fatalf("expected caller-saved allocation, got callee-saved %v", f.CalleeSaved)
+	}
+}

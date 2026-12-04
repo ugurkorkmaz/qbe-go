@@ -11,11 +11,21 @@ All notable changes to this project will be documented in this file.
 - `-dump-ir` tooling with QBE-like IR output after every pipeline stage.
 - Spill-slot reuse for non-interfering live ranges.
 - Per-block reload caching for spilled values.
+- Global interference-graph register allocator with copy coalescing.
+- Direct phi-edge copies when sources do not overlap destinations; snapshots
+  are emitted only for swaps and cycles.
+- Call-live values remain in callee-saved registers when they fit, instead of
+  always being spilled.
 
 ### Fixed
 
 - Include jump operands in spill-slot interference so reused slots cannot
   corrupt branch or return values.
+- Compare block In/Out pressure separately instead of summing them, avoiding
+  unnecessary spills at loop headers where the live sets are disjoint.
+- Model call argument registers and incoming ABI registers as physical live
+  ranges, preventing copies from being coalesced with a register that is
+  clobbered before the value is used.
 
 ## [v0.4.0] - 2026-12-04
 
