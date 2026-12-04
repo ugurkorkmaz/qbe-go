@@ -1,3 +1,5 @@
+// Package arm64_test checks assembly text produced by the ARM64 backend.
+// These tests do not assemble or execute the generated code.
 package arm64_test
 
 import (
@@ -12,6 +14,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// compileWithGlobals runs the normal library pipeline and returns assembly
+// text. It is the common setup for the checks below.
 func compileWithGlobals(t *testing.T, f *ir.Function, tgt *arm64.ARM64Target, globals []string) string {
 	t.Helper()
 	var buf bytes.Buffer
@@ -36,6 +40,7 @@ func compile(t *testing.T, f *ir.Function) string {
 	return compileWith(t, f, &arm64.ARM64Target{Apple: false})
 }
 
+// assertContains checks for a required assembly spelling.
 func assertContains(t *testing.T, asm, want string) {
 	t.Helper()
 	if !strings.Contains(asm, want) {
@@ -43,6 +48,7 @@ func assertContains(t *testing.T, asm, want string) {
 	}
 }
 
+// assertNotContains checks that an assembly spelling does not appear.
 func assertNotContains(t *testing.T, asm, want string) {
 	t.Helper()
 	if strings.Contains(asm, want) {

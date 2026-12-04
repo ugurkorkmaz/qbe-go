@@ -5,7 +5,16 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/util"
 )
 
-// Liveness performs liveness analysis on the function.
+// Liveness computes block In/Out/Gen/Kill sets in a fixed-point loop.
+//
+// The equations are:
+//
+//	LiveOut(B) = union of LiveIn(S) for successors S, adjusted for phis
+//	LiveIn(B)  = Gen(B) U (LiveOut(B) - Kill(B))
+//
+// Gen contains temporaries used before being defined in the block. Kill
+// contains temporaries defined by the block. Phi nodes are handled on the
+// edge: only the argument belonging to the predecessor edge is live.
 func Liveness(f *ir.Function) {
 	// 1. Initialize bitsets
 	for _, b := range f.Blocks {
@@ -61,6 +70,9 @@ func Liveness(f *ir.Function) {
 	}
 }
 
+// liveOn adds the values live on the specific edge b -> s. A phi's
+// destination is not live just because the successor is reachable; only the
+// argument supplied by this predecessor is live on this edge.
 func liveOn(v util.BitSet, b *ir.Block, s *ir.Block) {
 	v.Union(s.In)
 

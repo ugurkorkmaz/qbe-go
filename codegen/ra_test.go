@@ -10,6 +10,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// TestRegAlloc verifies that allocation leaves no temporary references in a
+// small function.
 func TestRegAlloc(t *testing.T) {
 	b := builder.NewBuilder("ra")
 	b.Block("start")

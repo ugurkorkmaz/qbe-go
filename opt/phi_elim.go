@@ -7,8 +7,25 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// PhiElim removes Phi nodes by inserting copies in predecessor blocks.
-// It handles parallel copy semantics by using intermediate temporaries.
+// PhiElim lowers phi nodes to ordinary copies on control-flow edges.
+//
+// Example:
+//
+//	@merge
+//	  %x =w phi @then %a, @else %b
+//
+// becomes, conceptually:
+//
+//	@then: copy %x, %a
+//	@else: copy %x, %b
+//
+// If a predecessor has multiple successors, a critical-edge block is
+// created so the copies run only on the intended edge.
+//
+// All phi copies on one edge are parallel: every source is read before any
+// destination is written. Temporary copies implement swaps correctly:
+//
+//	(a,b) = (b,a)
 func PhiElim(f *ir.Function) {
 	type phiCopy struct {
 		to  ir.Ref

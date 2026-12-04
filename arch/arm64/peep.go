@@ -5,6 +5,10 @@ import (
 )
 
 // Simplify performs ARM64-specific peephole optimizations.
+//
+// It uses Temporary.Def/NUse, so analysis.FillUse must have run first
+// (analysis.SSA and analysis.Prepare both do this). Removed multiplication
+// instructions are changed to Onop and removed later by DCE.
 func (t *ARM64Target) Simplify(f *ir.Function) {
 	for _, b := range f.Blocks {
 		for i := range b.Ins {

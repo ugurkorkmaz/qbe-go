@@ -1,5 +1,14 @@
 //go:build darwin && arm64
 
+// Package test runs a curated subset of the upstream QBE test suite against
+// the darwin/arm64_apple backend.
+//
+// Safety model:
+//   - go test ./... only compiles and assembles files. No binary is executed.
+//   - QBE_RUNTIME=1 enables execution.
+//   - Runtime tests use a context timeout, a process-level CPU/file limit,
+//     and a capped output writer. A runaway program cannot fill memory or
+//     disk with output.
 package test
 
 import (
@@ -151,6 +160,8 @@ var runtimeTests = []string{
 	"vararg2.ssa",
 }
 
+// compileFile parses one .ssa file and runs the same compilation pipeline as
+// the CLI. It returns the generated assembly.
 func compileFile(t *testing.T, path string) []byte {
 	t.Helper()
 	src, err := os.ReadFile(path)
@@ -186,6 +197,8 @@ func compileFile(t *testing.T, path string) []byte {
 	return out.Bytes()
 }
 
+// limitedCommand runs a command with a context timeout and a combined
+// stdout/stderr buffer. Output is capped by limitedWriter.
 func limitedCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
 	const limit = 256 << 10
 	var buf bytes.Buffer
@@ -199,12 +212,16 @@ func limitedCommand(ctx context.Context, name string, args ...string) ([]byte, e
 	return buf.Bytes(), err
 }
 
+// limitedWriter keeps at most limit bytes. Extra bytes are discarded, so a
+// program that prints forever still cannot exhaust memory.
 type limitedWriter struct {
 	w       *bytes.Buffer
 	limit   int
 	dropped bool
 }
 
+// Write never returns a short count: exec treats a short write without an
+// error as a broken stream. The extra data is simply dropped.
 func (l *limitedWriter) Write(p []byte) (int, error) {
 	n := len(p)
 	if l.w.Len() >= l.limit {
@@ -220,6 +237,8 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// TestOriginalCompile compiles and assembles every supported upstream test.
+// It never runs the resulting object file.
 func TestOriginalCompile(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler available")
@@ -244,6 +263,11 @@ func TestOriginalCompile(t *testing.T) {
 	}
 }
 
+// TestOriginalRuntime executes the opt-in runtime subset.
+//
+// Each test gets a fresh temp directory, a compiler invocation, and a
+// 3-second process limit. Expected output is extracted from the upstream
+// ">>> output" section; tests without output must exit with status 0.
 func TestOriginalRuntime(t *testing.T) {
 	if os.Getenv("QBE_RUNTIME") != "1" {
 		t.Skip("set QBE_RUNTIME=1 to execute generated binaries")
@@ -311,6 +335,9 @@ func TestOriginalRuntime(t *testing.T) {
 	}
 }
 
+// extractSection reads "# >>> name" ... "# <<<" blocks from an upstream test.
+// Driver and output sections use comment lines, so the leading "# " is
+// stripped before the text is used as C source or expected stdout.
 func extractSection(t *testing.T, path, what string) string {
 	t.Helper()
 	src, err := os.ReadFile(path)

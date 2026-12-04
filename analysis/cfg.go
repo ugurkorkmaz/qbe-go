@@ -19,7 +19,12 @@ func FillPreds(f *ir.Function) {
 	}
 }
 
-// FillRPO computes the Reverse Post Order of blocks, matching QBE heuristics.
+// FillRPO assigns reverse-postorder numbers and removes unreachable blocks.
+//
+// RPO guarantees that a block appears after at least one predecessor (except
+// loop back-edges). Many analyses rely on b.Id as a stable depth estimate.
+// The ordering also gives QBE-style loop weighting by visiting deeper loops
+// first.
 func FillRPO(f *ir.Function) {
 	// Reset IDs
 	for _, b := range f.Blocks {
@@ -74,6 +79,9 @@ func FillRPO(f *ir.Function) {
 	f.NBlk = newNBlk
 }
 
+// edgeDel removes one successor edge from an unreachable block.
+// FillPreds is expected to run later, so predecessor lists do not need to be
+// repaired here.
 func edgeDel(src *ir.Block, pDst **ir.Block) {
 	dst := *pDst
 	if dst == nil {
@@ -84,7 +92,9 @@ func edgeDel(src *ir.Block, pDst **ir.Block) {
 	// Since our FillPreds re-runs, we mainly care about Jmp/S1/S2 being nilled.
 }
 
-// FillLoop computes the loop depth of each block.
+// FillLoop gives each block a rough loop-weight value. A back-edge from a
+// block with a higher/equal RPO ID marks a loop. Spill cost uses this weight
+// so values inside loops are less attractive to spill.
 func FillLoop(f *ir.Function) {
 	for _, b := range f.Blocks {
 		b.Loop = 1

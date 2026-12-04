@@ -9,6 +9,7 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/opt"
 )
 
+// TestFold checks constant folding for the basic integer operations.
 func TestFold(t *testing.T) {
 	tests := []struct {
 		op       ir.Opcode
@@ -37,6 +38,8 @@ func TestFold(t *testing.T) {
 	}
 }
 
+// TestDCE checks that an unused pure instruction is removed while the value
+// returned by the function is kept.
 func TestDCE(t *testing.T) {
 	b := builder.NewBuilder("dce")
 	b.Block("start")

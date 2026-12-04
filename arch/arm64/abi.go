@@ -4,6 +4,9 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// isfloatv reports whether every leaf field of an aggregate is a float or
+// double of the same class. Such a type is a Homogeneous Floating-point
+// Aggregate (HFA), for example {s,s,s} or {d,d}.
 func (t *ARM64Target) isfloatv(ty *ir.Type, cls *ir.Class, f *ir.Function) bool {
 	for _, fld := range ty.Fields {
 		if fld.Type == ir.FEnd {
@@ -31,6 +34,18 @@ func (t *ARM64Target) isfloatv(ty *ir.Type, cls *ir.Class, f *ir.Function) bool 
 	return true
 }
 
+// arm64Class is the ABI classification of one value.
+//
+// Examples:
+//
+//	Kw             -> one GPR, class Kw
+//	{s,s,s}        -> HFA, three FPRs, class Ks
+//	{w,d}          -> 16-byte non-HFA, two GPRs
+//	{b 17}         -> Cptr, one GPR holding an address
+//	stack argument -> Cstk, with stkOff set
+//
+// reg[] holds assigned register IDs, cls[] holds their value classes, and
+// size/align describe the stack or frame blob.
 type arm64Class struct {
 	class   uint8
 	ishfa   bool
@@ -66,10 +81,18 @@ func alignUpInt(v, a int) int {
 	return (v + a - 1) &^ (a - 1)
 }
 
-// classifyAggregate applies the AAPCS64 aggregate rules:
-//   - >16 bytes (and dark/zero-sized types) are passed by reference,
-//   - small HFAs use one FPR per element,
-//   - other small aggregates use ceil(size/8) GPRs.
+// classifyAggregate applies the AAPCS64 aggregate rules.
+//
+// Order matters:
+//  1. HFA first. An HFA may be larger than 16 bytes (three doubles).
+//  2. Dark/zero-sized or >16-byte non-HFA values are passed by reference.
+//  3. Other small values use ceil(size/8) GPRs.
+//
+// Examples:
+//
+//	{d,d,d}  -> HFA, 3 FPRs
+//	{w,d}    -> 2 GPRs
+//	{b 17}   -> one pointer/GPR in Cptr mode
 func (t *ARM64Target) classifyAggregate(ty *ir.Type, f *ir.Function) arm64Class {
 	c := arm64Class{ty: ty, align: 8}
 	if ty.Align > 8 {
@@ -117,6 +140,9 @@ func (t *ARM64Target) classifyAggregate(ty *ir.Type, f *ir.Function) arm64Class 
 	return c
 }
 
+// classifyReturn assigns return locations.
+// HFA/non-HFA small values use v0.../x0...; large values use the sret
+// register x8 and return no value registers.
 func (t *ARM64Target) classifyReturn(ty *ir.Type, f *ir.Function) arm64Class {
 	c := t.classifyAggregate(ty, f)
 	if c.class&Cptr != 0 {
@@ -138,9 +164,14 @@ func (t *ARM64Target) classifyReturn(ty *ir.Type, f *ir.Function) arm64Class {
 	return c
 }
 
-// classifyIns assigns registers or a stack slot to one argument/parameter.
-// gp/fp are the still-unused register lists; stk is the next free outgoing
-// stack offset.
+// classifyIns assigns one argument or parameter.
+//
+// gp/fp are the remaining GPR/FPR lists. stk is the next free stack offset.
+// The function returns the updated lists and offset so the caller can process
+// arguments in source order.
+//
+// Apple detail: a scalar word/float uses a 4-byte stack slot, while long,
+// double, and aggregate values use 8-byte slots. This matches clang.
 func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f *ir.Function) (arm64Class, []int, []int, int) {
 	c := arm64Class{align: 8, size: 8}
 
@@ -222,6 +253,9 @@ func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f 
 	return c, gp, fp, stk
 }
 
+// chunkOffset is the byte offset of the n-th register-sized piece.
+// HFA doubles are 8 bytes apart, HFA floats 4 bytes apart, and non-HFA
+// pieces are 8-byte eightbytes.
 func chunkOffset(c *arm64Class, n uint8) uint64 {
 	if c.ishfa {
 		if c.hfaBase == ir.Kd {
@@ -232,6 +266,7 @@ func chunkOffset(c *arm64Class, n uint8) uint64 {
 	return uint64(n) * 8
 }
 
+// storeOpForClass returns the store instruction matching a value class.
 func storeOpForClass(cls ir.Class) ir.Opcode {
 	switch cls {
 	case ir.Kw:
@@ -245,6 +280,10 @@ func storeOpForClass(cls ir.Class) ir.Opcode {
 	}
 }
 
+// allocFrame reserves bytes at the bottom of the fixed frame and returns the
+// distance from x29 to the start of the block. The block address is
+// x29 - returned distance. Frame growth is downward, so callers can allocate
+// several non-overlapping blobs.
 func (t *ARM64Target) allocFrame(f *ir.Function, size int, align int) int {
 	if align < 1 {
 		align = 1
@@ -257,6 +296,14 @@ func (t *ARM64Target) allocFrame(f *ir.Function, size int, align int) int {
 	return f.FrameSize
 }
 
+// selret lowers return terminators.
+//
+// Scalar returns copy the value to x0 or v0. Aggregate returns either:
+//   - copy the aggregate fields into x0../v0.., or
+//   - for large aggregates, copy the value to the saved sret pointer (x8).
+//
+// After lowering, every return is a plain Jjmp and emitJump writes the
+// epilogue.
 func (t *ARM64Target) selret(b *ir.Block, f *ir.Function) {
 	if b.Jmp.Type == ir.Jjmp {
 		return
@@ -345,6 +392,11 @@ func (t *ARM64Target) markFusion(f *ir.Function) {
 	}
 }
 
+// ABI0 is the main architecture-specific lowering pass.
+//
+// It must run after spilling but before register allocation. At this point
+// high-level Opar/Oarg values still have temporary IDs, which is exactly what
+// the classifier needs to assign registers in source order.
 func (t *ARM64Target) ABI0(f *ir.Function) {
 	t.markFusion(f)
 	t.setupRetPtr(f)
@@ -388,6 +440,10 @@ func (t *ARM64Target) ABI0(f *ir.Function) {
 	}
 }
 
+// setupRetPtr saves the hidden sret pointer (x8) into a frame slot for
+// functions returning aggregates larger than 16 bytes. The slot is read at
+// every return. Saving it early is important because x8 is caller-saved and
+// may be clobbered by calls or TLS access.
 func (t *ARM64Target) setupRetPtr(f *ir.Function) {
 	if f.RetTy < 0 || f.RetTy >= len(f.Types) || f.Start == nil {
 		return
@@ -405,6 +461,17 @@ func (t *ARM64Target) setupRetPtr(f *ir.Function) {
 	f.Start.Ins = append([]ir.Instruction{store}, f.Start.Ins...)
 }
 
+// selpar lowers function parameters.
+//
+// Register parameters become copies from their physical register. Stack
+// parameters are loaded from RArg. Aggregate parameters are different:
+//
+//   - by-reference aggregates keep the incoming pointer;
+//   - small aggregates are copied into a frame blob, and the parameter
+//     temporary becomes the blob address;
+//   - stack aggregates are addressed directly at their RArg location.
+//
+// The resulting parameter temporaries are normal pointers in the IL.
 func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) {
 	var newIns []ir.Instruction
 
@@ -488,8 +555,13 @@ func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) {
 	b.Ins = newIns
 }
 
-// Apple ARM64 passes all anonymous variadic arguments on the stack and
-// represents va_list as a pointer to the next stack argument.
+// selvastart initializes an Apple ARM64 va_list.
+//
+// Apple passes all anonymous variadic arguments on the stack; va_list is a
+// pointer to the next stack argument. The user buffer (for example a 32-byte
+// alloc) only needs to hold that pointer.
+//
+//	[%vp] = address of first vararg
 func (t *ARM64Target) selvastart(f *ir.Function, ni *[]ir.Instruction, ins *ir.Instruction) {
 	ap := ins.Arg[0]
 	addr := f.NewTmp("vastart", ir.Kl)
@@ -503,6 +575,14 @@ func (t *ARM64Target) selvastart(f *ir.Function, ni *[]ir.Instruction, ins *ir.I
 	})
 }
 
+// selvaarg loads one variadic argument.
+//
+//	%p = [%vp]          // current vararg pointer
+//	[%vp] = %p + 8      // advance to the next slot
+//	%result = load %p   // read the value
+//
+// Every variadic slot is eight bytes on Apple ARM64, even for word/single
+// values. The load class still selects the correct load width.
 func (t *ARM64Target) selvaarg(f *ir.Function, ni *[]ir.Instruction, ins *ir.Instruction) {
 	ap := ins.Arg[0]
 	p := f.NewTmp("vaarg", ir.Kl)
@@ -525,6 +605,19 @@ func (t *ARM64Target) selvaarg(f *ir.Function, ni *[]ir.Instruction, ins *ir.Ins
 	})
 }
 
+// selcall lowers one call group.
+//
+// The steps are:
+//  1. classify all Oarg/Oargc values in source order;
+//  2. reserve outgoing stack space;
+//  3. load aggregate fields into registers or copy aggregates to the stack;
+//  4. handle an aggregate return blob and the hidden x8 pointer;
+//  5. emit the call;
+//  6. copy the scalar return value or build the aggregate result pointer;
+//  7. release outgoing stack space.
+//
+// Variadic arguments after Oargv are always placed on the stack, matching
+// Apple's variadic calling convention.
 func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.Instruction, call *ir.Instruction) {
 	cargs := make([]arm64Class, len(args))
 	gp := paramGPR

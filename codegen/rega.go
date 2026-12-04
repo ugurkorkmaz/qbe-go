@@ -8,12 +8,17 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/util"
 )
 
+// RegAllocator maps SSA temporaries to physical registers.
+// It is a local, backward-scan allocator. Values that are live across block
+// boundaries are seeded from GlobalTR, which is updated as blocks are
+// processed.
 type RegAllocator struct {
 	F        *ir.Function
 	Target   arch.Target
-	GlobalTR map[uint32]int
+	GlobalTR map[uint32]int // temp ID -> last known physical register
 }
 
+// NewRegAllocator creates an allocator for one function and target.
 func NewRegAllocator(f *ir.Function, t arch.Target) *RegAllocator {
 	return &RegAllocator{
 		F:        f,
@@ -22,12 +27,20 @@ func NewRegAllocator(f *ir.Function, t arch.Target) *RegAllocator {
 	}
 }
 
+// RegState is the allocator's view while scanning one block backwards.
+//
+//	TtoR maps a temp to its current register.
+//	RtoT maps a register back to the temp that owns it.
+//	Live contains the registers currently reserved.
 type RegState struct {
 	TtoR map[uint32]int
 	RtoT map[int]uint32
 	Live util.BitSet
 }
 
+// Allocate runs two dry passes to propagate register hints across blocks,
+// then one real pass that rewrites temporaries to physical registers and
+// records callee-saved registers.
 func (ra *RegAllocator) Allocate() {
 	liveAcrossCalls := ra.findGlobalLiveAcrossCalls()
 	for i := 0; i < 2; i++ {
@@ -41,6 +54,10 @@ func (ra *RegAllocator) Allocate() {
 	}
 }
 
+// findGlobalLiveAcrossCalls marks values that survive a call or TLS address
+// lookup. Such values must not be placed in caller-saved registers unless
+// they are explicitly spilled. (TLS address lookup clobbers caller-saved
+// registers even though it is not an Ocall.)
 func (ra *RegAllocator) findGlobalLiveAcrossCalls() map[uint32]bool {
 	global := make(map[uint32]bool)
 	for _, b := range ra.F.Blocks {
@@ -72,6 +89,13 @@ func (ra *RegAllocator) findGlobalLiveAcrossCalls() map[uint32]bool {
 	return global
 }
 
+// allocBlock scans one block from last instruction to first.
+//
+// Why backwards? A value's last use is encountered before its definition.
+// The allocator can reserve a register at the use and keep it until it sees
+// the definition, which is exactly the live range of the value.
+//
+// dryRun=true computes hints/callee-saved information without rewriting IR.
 func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32]bool, dryRun bool) {
 	state := &RegState{
 		TtoR: make(map[uint32]int),
@@ -80,6 +104,8 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 	}
 	state.Live.Reset()
 
+	// If a live-in value had a preferred incoming register but the allocator
+	// had to choose another one, a copy at block entry fixes the mismatch.
 	type remap struct {
 		tid      uint32
 		old, new int
@@ -198,6 +224,9 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 	}
 }
 
+// getForbidden returns a register that cannot be used for the result because
+// it already holds one of the instruction's inputs. This prevents the
+// emitter from overwriting an operand while producing the result.
 func (ra *RegAllocator) getForbidden(ins *ir.Instruction, state *RegState) int {
 	for n := 0; n < 3; n++ {
 		if ins.Arg[n].IsTmp() {
@@ -211,6 +240,16 @@ func (ra *RegAllocator) getForbidden(ins *ir.Instruction, state *RegState) int {
 	return -1
 }
 
+// assign chooses a register for tid.
+//
+// Preference order is:
+//   - the caller's favourite register (copy coalescing / block hints),
+//   - callee-saved registers, so call-clobbering is less likely,
+//   - caller-saved registers,
+//   - argument registers.
+//
+// calleeSavedOnly is accepted for future policy tightening; at the moment the
+// list order already strongly prefers callee-saved registers.
 func (ra *RegAllocator) assign(state *RegState, tid uint32, fav int, calleeSavedOnly bool, forbidden int) int {
 	cls := ra.F.Temps[tid].Cls
 	var regs []int
@@ -245,6 +284,9 @@ func (ra *RegAllocator) assign(state *RegState, tid uint32, fav int, calleeSaved
 	panic(fmt.Sprintf("Register pressure too high! tid=%d cls=%v live=%d regs=%v", tid, cls, state.Live.Count(), regs))
 }
 
+// takeReg reserves reg for tid and records it as a hint for other blocks.
+// Callee-saved registers are remembered so the emitter can save/restore
+// them in the prologue/epilogue.
 func (ra *RegAllocator) takeReg(state *RegState, tid uint32, reg int) int {
 	state.TtoR[tid] = reg
 	state.RtoT[reg] = tid
@@ -259,6 +301,7 @@ func (ra *RegAllocator) takeReg(state *RegState, tid uint32, reg int) int {
 	return reg
 }
 
+// recordCalleeSaved adds reg once to Function.CalleeSaved.
 func (ra *RegAllocator) recordCalleeSaved(reg int) {
 	for _, r := range ra.F.CalleeSaved {
 		if r == reg {
@@ -268,6 +311,8 @@ func (ra *RegAllocator) recordCalleeSaved(reg int) {
 	ra.F.CalleeSaved = append(ra.F.CalleeSaved, reg)
 }
 
+// freeReg releases a register after its live range ends. tid is usually the
+// temporary that owned it; tid 0 is used for physical register placeholders.
 func (ra *RegAllocator) freeReg(state *RegState, tid uint32, reg int) {
 	delete(state.TtoR, tid)
 	delete(state.RtoT, reg)

@@ -6,7 +6,11 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// Fold evaluates an operation on constant operands.
+// Fold evaluates a constant operation. It returns ok=false when the
+// operation cannot be folded safely (division by zero, unsupported opcode,
+// or an operand that is not a valid constant).
+//
+// The class decides whether the operands are integers, floats, or doubles.
 func Fold(f *ir.Function, op ir.Opcode, cls ir.Class, cl, cr ir.Constant) (ir.Constant, bool) {
 	if cls == ir.Kw || cls == ir.Kl {
 		return foldInt(op, cls == ir.Kl, cl, cr)

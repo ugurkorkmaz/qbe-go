@@ -8,7 +8,9 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// ARM64 specific register constants (AArch64)
+// Register IDs are consecutive: X0..X30, SP, then V0..V31.
+// The first 32 IDs are GPRs; V0 starts at 32. This convention is shared by
+// the register allocator and the emitter.
 const (
 	X0 = iota
 	X1
@@ -90,19 +92,25 @@ var gpr32Names = []string{
 	"w24", "w25", "w26", "w27", "w28", "w29", "w30", "wsp",
 }
 
-// System V / Apple ARM64 ABI parameter registers
+// AAPCS64 registers used for the first eight integer and floating arguments.
+// Later arguments use the stack. env uses X9 separately.
 var paramGPR = []int{X0, X1, X2, X3, X4, X5, X6, X7}
 var paramFPR = []int{V0, V1, V2, V3, V4, V5, V6, V7}
 
+// ARM64Target is the concrete backend state.
+//
+// Apple enables Mach-O details: underscore symbol prefixes, @PAGE/@PAGEOFF,
+// TLS descriptors, and the Apple variadic calling convention.
 type ARM64Target struct {
 	Apple          bool
-	CurrentGlobals []string
+	CurrentGlobals []string // globals list used to resolve RSym references
 	Out            io.Writer
-	PendingCmp     *ir.Instruction // For branch fusion
-	blitSeq        uint32
-	err            error
+	PendingCmp     *ir.Instruction // comparison delayed for branch fusion
+	blitSeq        uint32          // unique labels for inline blit loops
+	err            error           // first unsupported-opcode/data error
 }
 
+// w returns the configured output or stdout.
 func (t *ARM64Target) w() io.Writer {
 	if t.Out != nil {
 		return t.Out
@@ -110,6 +118,7 @@ func (t *ARM64Target) w() io.Writer {
 	return os.Stdout
 }
 
+// Name returns the CLI target name.
 func (t *ARM64Target) Name() string {
 	if t.Apple {
 		return "arm64_apple"
@@ -117,11 +126,13 @@ func (t *ARM64Target) Name() string {
 	return "arm64"
 }
 
+// Register file bounds used by codegen and spilling.
 func (t *ARM64Target) GPR0() int { return X0 }
 func (t *ARM64Target) NGPR() int { return 31 }
 func (t *ARM64Target) FPR0() int { return V0 }
 func (t *ARM64Target) NFPR() int { return 32 }
 
+// RegName converts a numeric register ID to an assembly name.
 func (t *ARM64Target) RegName(r int) string {
 	if r >= 0 && r < 32 {
 		return gprNames[r]

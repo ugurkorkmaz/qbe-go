@@ -36,6 +36,9 @@ func SSA(f *ir.Function) {
 	Liveness(f)
 }
 
+// FillUse rebuilds the use/def lists on every temporary. Optimizations use
+// these lists to answer questions such as "does this value have exactly one
+// use?" without scanning the whole function again.
 func FillUse(f *ir.Function) {
 	for i := range f.Temps {
 		f.Temps[i].Uses = nil
@@ -87,6 +90,21 @@ func FillUse(f *ir.Function) {
 	}
 }
 
+// insertPhis places phi nodes at dominance frontiers.
+//
+// The classic example is a diamond:
+//
+//	  @start
+//	  /    \
+//	@then  @else
+//	  \    /
+//	  @merge
+//
+// If both branches define the same source variable, @merge needs a phi that
+// selects the value from the branch that was actually taken.
+//
+// This pass is "pruned": it only inserts a phi when the value is live at the
+// frontier (df.In.Has(t)). That avoids many useless phis.
 func insertPhis(f *ir.Function) {
 	defs := make([]util.BitSet, f.NTmp)
 	for t := uint32(0); t < f.NTmp; t++ {
@@ -138,6 +156,22 @@ func insertPhis(f *ir.Function) {
 	}
 }
 
+// rename gives every definition a fresh temporary and rewrites uses to the
+// most recent definition on the dominator-tree path.
+//
+// It keeps one stack per original temporary. A definition pushes a new name;
+// a use looks at the top of the stack. Leaving a block restores the stack
+// heights from before the block, which is what makes the walk safe.
+//
+// Example:
+//
+//	%x = add %a, 1
+//	%x = add %x, 2
+//
+// becomes:
+//
+//	%x1 = add %a, 1
+//	%x2 = add %x1, 2
 func rename(f *ir.Function) {
 	stacks := make([][]ir.Ref, f.NTmp)
 	newToOld := make(map[uint32]uint32)

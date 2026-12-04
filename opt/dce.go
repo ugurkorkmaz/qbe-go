@@ -5,8 +5,15 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/util"
 )
 
-// DCE performs Iterative Dead Code Elimination.
-// It repeatedly scans blocks backwards to remove dead instructions until no more changes occur.
+// DCE removes instructions whose results are unused and that have no side
+// effects. It scans each block backwards and starts from b.Out liveness.
+//
+// Important: b.Out must describe the current temporaries. Call Liveness (or
+// analysis.SSA/Prepare) after renaming or rewriting the function, otherwise
+// a live definition can look dead.
+//
+// Example: "%x =w add 1, 2" is removable when %x has no uses. A store or a
+// call is kept even when it has no result.
 func DCE(f *ir.Function) {
 	changed := true
 	for changed {

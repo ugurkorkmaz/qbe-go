@@ -53,7 +53,8 @@ func FillDom(f *ir.Function) {
 	}
 }
 
-// intersect finds the common ancestor of b1 and b2 in the dominator tree.
+// intersect walks two dominator-tree paths upward until they meet. RPO IDs
+// are used as a depth estimate: a larger ID is deeper in the tree.
 func intersect(b1, b2 *ir.Block) *ir.Block {
 	if b1 == nil {
 		return b2
@@ -72,7 +73,8 @@ func intersect(b1, b2 *ir.Block) *ir.Block {
 	return b1
 }
 
-// IsSdom returns true if b1 strictly dominates b2.
+// IsSdom reports whether b1 strictly dominates b2. It walks up from b2
+// until it reaches b1 or a block with a smaller RPO ID (higher in the tree).
 func IsSdom(b1, b2 *ir.Block) bool {
 	if b1 == b2 {
 		return false
@@ -88,7 +90,13 @@ func IsDom(b1, b2 *ir.Block) bool {
 	return b1 == b2 || IsSdom(b1, b2)
 }
 
-// FillFron computes the dominance frontier for each block.
+// FillFron computes the dominance frontier of every block.
+//
+// A block D is in the frontier of B when B can reach a predecessor of D but
+// does not strictly dominate D. These are exactly the blocks where SSA phi
+// nodes may be needed.
+//
+// Example: in a diamond, both branch blocks have @merge in their frontier.
 func FillFron(f *ir.Function) {
 	for _, b := range f.Blocks {
 		b.Fron = nil

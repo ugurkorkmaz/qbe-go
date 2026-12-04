@@ -4,7 +4,9 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// FillCost computes spill costs and usage statistics for each temporary.
+// FillCost computes a simple spill priority. Use/def counts are accumulated
+// with the block's loop weight, so spilling a value in a hot loop is more
+// expensive than spilling one in straight-line code.
 func FillCost(f *ir.Function) {
 	for i := range f.Temps {
 		t := &f.Temps[i]
@@ -46,6 +48,9 @@ func FillCost(f *ir.Function) {
 	}
 }
 
+// tmpUse updates one temporary's use/def count and weighted cost.
+// Phi arguments use the predecessor's loop depth because the value is used
+// on the incoming edge.
 func tmpUse(f *ir.Function, r ir.Ref, isUse bool, loop uint32) {
 	if !r.IsTmp() {
 		return

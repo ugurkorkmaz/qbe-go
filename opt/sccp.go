@@ -5,6 +5,14 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// SCCP uses a simple constant lattice:
+//
+//	Top = not known yet
+//	Con = exactly one constant value
+//	Bot = not a single constant
+//
+// It is intentionally basic: branch conditions are not folded yet, so both
+// successors of a conditional jump are still explored.
 type LatticeKind int8
 
 const (
@@ -13,11 +21,14 @@ const (
 	LatBot
 )
 
+// LatticeState is the abstract value of one SSA temporary.
 type LatticeState struct {
 	Kind LatticeKind
 	Con  ir.Constant
 }
 
+// mergeLat combines two states at a control-flow join. Equal constants stay
+// constant; different constants collapse to Bottom.
 func mergeLat(s1, s2 LatticeState) LatticeState {
 	if s1.Kind == LatBot || s2.Kind == LatBot {
 		return LatticeState{Kind: LatBot}
@@ -34,6 +45,9 @@ func mergeLat(s1, s2 LatticeState) LatticeState {
 	return LatticeState{Kind: LatBot}
 }
 
+// SCCP propagates constants and removes structurally unreachable blocks.
+// The flow worklist follows control flow; the SSA worklist revisits users
+// when a value's lattice state changes.
 func SCCP(f *ir.Function) {
 	analysis.FillUse(f)
 	states := make([]LatticeState, f.NTmp)
@@ -87,6 +101,7 @@ func SCCP(f *ir.Function) {
 	transform(f, states, blockExec)
 }
 
+// visitPhi merges the lattice states of all phi arguments.
 func visitPhi(f *ir.Function, p *ir.Phi, states []LatticeState, edgeExec map[string]bool, ssaWL map[uint32]bool) {
 	if !p.To.IsTmp() {
 		return
@@ -101,6 +116,8 @@ func visitPhi(f *ir.Function, p *ir.Phi, states []LatticeState, edgeExec map[str
 	}
 }
 
+// getLat returns the abstract value of a reference. Constants are concrete
+// values; temporaries use their current lattice state.
 func getLat(f *ir.Function, r ir.Ref, states []LatticeState) LatticeState {
 	if r.Kind == ir.RCon {
 		return LatticeState{Kind: LatCon, Con: f.Constants[r.Val]}
@@ -114,6 +131,8 @@ func getLat(f *ir.Function, r ir.Ref, states []LatticeState) LatticeState {
 	return LatticeState{Kind: LatBot}
 }
 
+// visitIns evaluates one instruction when its operands are constants,
+// otherwise it keeps the result unknown or Bottom.
 func visitIns(f *ir.Function, ins *ir.Instruction, states []LatticeState, ssaWL map[uint32]bool) {
 	if !ins.To.IsTmp() {
 		return
@@ -154,6 +173,9 @@ func visitJump(b *ir.Block, states []LatticeState, flowWL *[]*ir.Block, edgeExec
 	}
 }
 
+// transform applies the final lattice information: constants replace
+// temporaries, folded instructions become NOPs, and blocks that were never
+// reachable are emptied.
 func transform(f *ir.Function, states []LatticeState, blockExec []bool) {
 	for _, b := range f.Blocks {
 		if !blockExec[b.Id] {
