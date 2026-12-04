@@ -703,8 +703,9 @@ it through the same backend pipeline as the CLI. They are intentionally kept
 under `test/` rather than exposed as production commands.
 
 The Brainfuck frontend is the reference implementation. It covers loops, phis,
-memory access, libc I/O, and nested control flow. It also includes a `bfc`
-command for terminal use:
+memory access, libc I/O, and nested control flow, with examples for hello
+world, cat, counters, reverse input, clearing, and 8-bit wrap. It also includes
+a `bfc` command for terminal use:
 
 ```sh
 go build -o /tmp/bfc ./test/frontends/bf/cmd/bfc

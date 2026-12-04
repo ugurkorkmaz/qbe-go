@@ -51,6 +51,31 @@ var frontendCases = []frontendCase{
 		file:       "bf/testdata/clear.bf",
 		wantStdout: "A",
 	},
+	{
+		name:       "bf/count",
+		compile:    bf.Compile,
+		file:       "bf/testdata/count.bf",
+		wantStdout: "0123456789",
+	},
+	{
+		name:       "bf/alphabet",
+		compile:    bf.Compile,
+		file:       "bf/testdata/alphabet.bf",
+		wantStdout: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+	},
+	{
+		name:       "bf/reverse",
+		compile:    bf.Compile,
+		file:       "bf/testdata/reverse.bf",
+		stdin:      "abc\n",
+		wantStdout: "\ncba",
+	},
+	{
+		name:       "bf/wrapping",
+		compile:    bf.Compile,
+		file:       "bf/testdata/wrapping.bf",
+		wantStdout: "A",
+	},
 }
 
 // TestFrontendCompile compiles every frontend case to assembly and assembles

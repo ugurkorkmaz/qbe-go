@@ -50,6 +50,38 @@ QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
 Each runtime case gets a 3-second timeout, CPU/file limits, and capped output.
 It uses the same safety model as the upstream QBE test corpus.
 
+## Brainfuck examples
+
+The reference frontend ships with a small, deliberately varied corpus. Every
+program below is part of `frontendCases`, so it is compiled by default and
+executed when `QBE_RUNTIME=1` is set.
+
+| Program | Stdin | Expected output | What it exercises |
+|---|---|---|---|
+| `hello.bf` | — | `Hello World!\n` | Classic nested loops, pointer movement, output |
+| `cat.bf` | `hello\nworld\n` | `hello\nworld\n` | Input, output, EOF stopping |
+| `multiply.bf` | — | `F` | Arithmetic loop, pointer movement |
+| `clear.bf` | — | `A` | `[-]` clear optimization |
+| `count.bf` | — | `0123456789` | Loop counter and repeated output |
+| `alphabet.bf` | — | `ABCDEFGHIJKLMNOPQRSTUVWXYZ` | Loop counter with character range |
+| `reverse.bf` | `abc\n` | `\ncba` | Input loop, backward traversal, output |
+| `wrapping.bf` | — | `A` | 8-bit cell wraparound |
+
+Run them all:
+
+```sh
+QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
+```
+
+Or compile one manually:
+
+```sh
+go run ./test/frontends/bf/cmd/bfc \
+  -o /tmp/count.s test/frontends/bf/testdata/count.bf
+cc /tmp/count.s -o /tmp/count
+/tmp/count
+```
+
 ## Brainfuck CLI
 
 The test-only `bfc` command compiles a `.bf` file to QBE SSA or ARM64
