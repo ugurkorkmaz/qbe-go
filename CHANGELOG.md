@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v0.4.0] - 2026-12-04
+
 ### Added
 
 - Cross-block available-load memory GVN using conservative alias roots.
