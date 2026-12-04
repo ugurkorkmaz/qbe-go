@@ -1,5 +1,7 @@
 # QBE-Go
 
+[![CI](https://github.com/ugurkorkmaz/qbe-go/actions/workflows/ci.yml/badge.svg)](https://github.com/ugurkorkmaz/qbe-go/actions/workflows/ci.yml)
+
 **A pure-Go implementation of the QBE compiler backend, focused on Apple Silicon.**
 
 QBE-Go translates QBE's compact `.ssa` intermediate representation into ARM64
@@ -290,6 +292,10 @@ The CLI runs the following pipeline for every function:
                   .s file
 ```
 
+The CLI is a thin wrapper around `pipeline.CompileSSA`. The same `pipeline`
+package is used by the test harness, benchmarks, and language frontends, so
+there is only one implementation of the pass order and lowering contract.
+
 ### Stage responsibilities
 
 | Stage | What it does |
@@ -428,11 +434,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
-	"github.com/ugurkorkmaz/qbe-go/codegen"
-	"github.com/ugurkorkmaz/qbe-go/opt"
-	"github.com/ugurkorkmaz/qbe-go/parser"
+	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
 func compileFile(path string) ([]byte, error) {
@@ -441,33 +444,12 @@ func compileFile(path string) ([]byte, error) {
 		return nil, err
 	}
 
-	p := parser.NewParser(string(src))
-	funcs := p.Parse()
-	if err := p.Err(); err != nil {
-		return nil, err
-	}
-
 	target := &arm64.ARM64Target{Apple: true}
 	var out bytes.Buffer
 	target.Out = &out
-	globals := p.GetGlobals()
 
-	for _, d := range p.GetData() {
-		target.EmitData(d)
-	}
-	for _, f := range funcs {
-		analysis.Prepare(f)
-		target.Simplify(f)
-		opt.GVN(f)
-		opt.DCE(f)
-		opt.CopyProp(f)
-		opt.PhiElim(f)
-		codegen.Spill(f, target)
-		target.ABI0(f)
-		codegen.NewRegAllocator(f, target).Allocate()
-		if err := target.Emit(f, globals); err != nil {
-			return nil, err
-		}
+	if err := pipeline.CompileSSA(src, target); err != nil {
+		return nil, err
 	}
 	return out.Bytes(), nil
 }
@@ -505,9 +487,9 @@ f := b.Build()
 analysis.SSA(f)
 ```
 
-After `analysis.SSA`, pass `f` through the same optimization, spilling, ABI,
-register-allocation, and emission stages shown above. `Build` only establishes
-the initial block order and predecessor lists.
+After `analysis.SSA`, call `pipeline.CompileFunction(f, target)` and then
+`target.Emit(f, globals)`. `Build` only establishes the initial block order and
+predecessor lists; it does not construct SSA.
 
 ### Embedding notes
 
@@ -723,6 +705,24 @@ go test ./test/frontends/...
 QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
 ```
 
+### Continuous integration
+
+The workflow in `.github/workflows/ci.yml` runs two jobs:
+
+- **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
+  and the opt-in runtime suites.
+- **Linux build:** `go vet` and the platform-independent test suite, catching
+  cross-platform build regressions without executing ARM64 binaries.
+
+No secrets or external services are required. The same commands can be run
+locally:
+
+```sh
+go vet ./...
+go test -count=1 ./...
+QBE_RUNTIME=1 go test -count=1 ./test/... -timeout 400s
+```
+
 ### Benchmarks
 
 ```sh
@@ -788,7 +788,8 @@ the M1 development machine.
 
 | Path | Responsibility |
 |---|---|
-| `main.go` | Standalone CLI and default pipeline. |
+| `main.go` | Standalone CLI and target selection. |
+| `pipeline/` | Shared parse, optimize, lower, and emit orchestration. |
 | `ir/` | IR definitions: functions, blocks, instructions, refs, types, data. |
 | `builder/` | Fluent API for constructing IR. |
 | `parser/` | QBE `.ssa` lexer and parser. |
@@ -814,11 +815,18 @@ ir  (core data model)
  ├── codegen
  └── arch
        └── arch/arm64
+
+pipeline  (shared pass order)
+ ├── parser
+ ├── analysis
+ ├── opt
+ ├── codegen
+ └── arch
 ```
 
-Most packages build on the core `ir` types. The CLI wires them together, and
-library users can replace any stage while keeping the rest of the pipeline
-intact.
+Most packages build on the core `ir` types. `pipeline` is the shared
+orchestration layer used by the CLI, tests, benchmarks, and frontends. Library
+users can replace any stage while keeping the rest of the pipeline intact.
 
 ---
 

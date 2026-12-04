@@ -1,10 +1,8 @@
 // Package codegen handles register allocation and stack spilling.
 //
-// The pipeline for the current ARM64 backend is:
+// The shared backend pipeline lives in package pipeline. Its codegen stages
+// are:
 //
-//	analysis.Prepare(f)          // or analysis.SSA(f) for builder IR
-//	opt.DCE(f)
-//	opt.PhiElim(f)
 //	codegen.Spill(f, target)
 //	target.ABI0(f)
 //	codegen.NewRegAllocator(f, target).Allocate()
