@@ -45,6 +45,7 @@ type Parser struct {
 type pendingParam struct {
 	cls  ir.Class
 	typ  int
+	env  bool
 	name string
 }
 
@@ -104,14 +105,28 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 			case TokFunction:
 				funcs = append(funcs, p.parseFunction(true))
 			case TokData:
-				p.parseData(true)
+				p.parseData(true, false)
+			case TokIdent:
+				if p.tok.Val == "thread" {
+					p.next()
+					p.parseData(true, true)
+				} else {
+					p.failf("expected 'function' or 'data' after 'export'")
+				}
 			default:
 				p.failf("expected 'function' or 'data' after 'export'")
 			}
 		case TokFunction:
 			funcs = append(funcs, p.parseFunction(false))
 		case TokData:
-			p.parseData(false)
+			p.parseData(false, false)
+		case TokIdent:
+			if p.tok.Val == "thread" {
+				p.next()
+				p.parseData(false, true)
+			} else {
+				p.failf("unexpected top-level token %v (%q)", p.tok.Kind, p.tok.Val)
+			}
 		case TokType:
 			p.parseTypeDef()
 		default:
@@ -174,10 +189,20 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 	p.retTy = retTy
 	p.retVoid = retCls == ir.Kx && retTy < 0
 
+	variadic := false
 	p.expect(TokLParen)
 	for p.tok.Kind != TokRParen {
+		if p.tok.Kind == TokIdent && p.tok.Val == "..." {
+			p.next()
+			variadic = true
+			break
+		}
 		pp := pendingParam{typ: -1}
-		if p.tok.Kind == TokColon {
+		if p.tok.Kind == TokIdent && p.tok.Val == "env" {
+			p.next()
+			pp.env = true
+			pp.cls = ir.Kl
+		} else if p.tok.Kind == TokColon {
 			pp.typ = p.parseTypeRef()
 			pp.cls = ir.Kl
 		} else {
@@ -210,6 +235,7 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 	f.RetCls = retCls
 	f.RetTy = retTy
 	f.RetVoid = retCls == ir.Kx && retTy < 0
+	f.Variadic = variadic
 	return f
 }
 
@@ -259,7 +285,10 @@ func (p *Parser) parseBlock() {
 	if !p.paramsDone {
 		for _, pp := range p.params {
 			var ref ir.Ref
-			if pp.typ >= 0 {
+			if pp.env {
+				ref = p.builder.Tmp(pp.name, ir.Kl)
+				p.builder.Ins(ir.Opare, ir.Kl, ref, ir.Undef, ir.Undef, ir.Undef)
+			} else if pp.typ >= 0 {
 				ref = p.builder.Tmp(pp.name, ir.Kl)
 				p.builder.Ins(ir.Oparc, ir.Kl, ref,
 					ir.Ref{Kind: ir.RType, Val: uint32(pp.typ)}, ir.Undef, ir.Undef)
@@ -361,7 +390,7 @@ func (p *Parser) parseInstruction() {
 			return
 		}
 		if p.tok.Kind == TokLocal || p.tok.Kind == TokGlobal || p.tok.Kind == TokNumber ||
-			(p.tok.Kind == TokIdent && p.tok.Val == "undef") {
+			(p.tok.Kind == TokIdent && (p.tok.Val == "undef" || p.tok.Val == "thread")) {
 			if p.retVoid {
 				p.failf("void function cannot return a value")
 			}
@@ -426,6 +455,15 @@ func (p *Parser) parseInstruction() {
 		p.currentBlock()
 		p.builder.Ins(ir.Oblit, ir.Kx, ir.Undef, args[0], args[1], args[2])
 		return
+	case "vastart":
+		p.next()
+		args := p.parseArgs()
+		if len(args) != 1 {
+			p.failf("vastart expects 1 argument")
+		}
+		p.currentBlock()
+		p.builder.Ins(ir.Ovastart, ir.Kx, ir.Undef, args[0], ir.Undef, ir.Undef)
+		return
 	}
 
 	p.failf("unknown statement %q", opName)
@@ -483,6 +521,17 @@ func (p *Parser) parseCall(targetName string, cls ir.Class, aggTy int) {
 			p.builder.Ins(ir.Oargv, ir.Kx, ir.Undef, ir.Undef, ir.Undef, ir.Undef)
 			if p.tok.Kind == TokComma {
 				p.next()
+			}
+			continue
+		}
+		if p.tok.Kind == TokIdent && p.tok.Val == "env" {
+			p.next()
+			arg := p.parseRef()
+			p.builder.Ins(ir.Oarge, ir.Kl, ir.Undef, arg, ir.Undef, ir.Undef)
+			if p.tok.Kind == TokComma {
+				p.next()
+			} else if p.tok.Kind != TokRParen {
+				p.failf("expected ',' or ')' in call arguments")
 			}
 			continue
 		}
@@ -599,6 +648,15 @@ func (p *Parser) parseRef() ir.Ref {
 		return p.builder.Con(uint64(val))
 	case TokIdent:
 		val := p.tok.Val
+		if val == "thread" {
+			p.next()
+			nameTok := p.tok
+			p.expect(TokGlobal)
+			sym := p.getGlobal(nameTok.Val)
+			tmp := p.builder.Tmp("tls", ir.Kl)
+			p.builder.Ins(ir.Otlsaddr, ir.Kl, tmp, sym, ir.Undef, ir.Undef)
+			return tmp
+		}
 		if val == "undef" {
 			p.next()
 			return ir.Undef
@@ -811,7 +869,7 @@ func (p *Parser) layoutType(idx int) {
 	ty.Size = (off + uint64(align) - 1) &^ (uint64(align) - 1)
 }
 
-func (p *Parser) parseData(exported bool) {
+func (p *Parser) parseData(exported bool, thread bool) {
 	p.expect(TokData)
 	nameTok := p.tok
 	p.expect(TokGlobal)
@@ -824,7 +882,7 @@ func (p *Parser) parseData(exported bool) {
 	}
 	p.expect(TokLBrace)
 
-	d := &ir.Data{Label: nameTok.Val, Exported: exported}
+	d := &ir.Data{Label: nameTok.Val, Exported: exported, Thread: thread}
 	for p.tok.Kind != TokRBrace {
 		if p.tok.Kind == TokEOF {
 			p.failf("unexpected end of file in data definition")

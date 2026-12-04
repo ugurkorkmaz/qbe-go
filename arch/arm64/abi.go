@@ -348,6 +348,9 @@ func (t *ARM64Target) markFusion(f *ir.Function) {
 func (t *ARM64Target) ABI0(f *ir.Function) {
 	t.markFusion(f)
 	t.setupRetPtr(f)
+	if f.Start != nil {
+		t.selpar(f, f.Start)
+	}
 	for _, b := range f.Blocks {
 		t.selret(b, f)
 
@@ -359,28 +362,29 @@ func (t *ARM64Target) ABI0(f *ir.Function) {
 		var lowerIns []ir.Instruction
 		for i := 0; i < len(newIns); i++ {
 			ins := newIns[i]
-			if ins.Op == ir.Oarg || ins.Op == ir.Oargc || ins.Op == ir.Oargv {
+			if ins.Op == ir.Oarg || ins.Op == ir.Oargc || ins.Op == ir.Oarge || ins.Op == ir.Oargv {
 				continue
 			}
-			if ins.Op == ir.Ocall {
+			switch ins.Op {
+			case ir.Ocall:
 				args := []ir.Instruction{}
 				for j := i - 1; j >= 0; j-- {
-					if newIns[j].Op == ir.Oarg || newIns[j].Op == ir.Oargc || newIns[j].Op == ir.Oargv {
+					if newIns[j].Op == ir.Oarg || newIns[j].Op == ir.Oargc || newIns[j].Op == ir.Oarge || newIns[j].Op == ir.Oargv {
 						args = append([]ir.Instruction{newIns[j]}, args...)
 					} else if newIns[j].Op == ir.Ocall {
 						break
 					}
 				}
 				t.selcall(f, &lowerIns, args, &ins)
-			} else {
+			case ir.Ovastart:
+				t.selvastart(f, &lowerIns, &ins)
+			case ir.Ovaarg:
+				t.selvaarg(f, &lowerIns, &ins)
+			default:
 				lowerIns = append(lowerIns, ins)
 			}
 		}
 		b.Ins = lowerIns
-	}
-
-	if f.Start != nil {
-		t.selpar(f, f.Start)
 	}
 }
 
@@ -410,6 +414,13 @@ func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) {
 
 	for i := 0; i < len(b.Ins); i++ {
 		ins := b.Ins[i]
+		if ins.Op == ir.Opare {
+			newIns = append(newIns, ir.Instruction{
+				Op: ir.Ocopy, Cls: ir.Kl, To: ins.To,
+				Arg: [3]ir.Ref{ir.PhysicalReg(X9), ir.Undef, ir.Undef},
+			})
+			continue
+		}
 		if ins.Op != ir.Opar && ins.Op != ir.Oparc {
 			newIns = append(newIns, ins)
 			continue
@@ -471,7 +482,47 @@ func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) {
 			Arg: [3]ir.Ref{addr, ir.Undef, ir.Undef},
 		})
 	}
+	if f.Variadic {
+		f.VarargStackOffset = alignUpInt(stkOff, 8)
+	}
 	b.Ins = newIns
+}
+
+// Apple ARM64 passes all anonymous variadic arguments on the stack and
+// represents va_list as a pointer to the next stack argument.
+func (t *ARM64Target) selvastart(f *ir.Function, ni *[]ir.Instruction, ins *ir.Instruction) {
+	ap := ins.Arg[0]
+	addr := f.NewTmp("vastart", ir.Kl)
+	*ni = append(*ni, ir.Instruction{
+		Op: ir.Ocopy, Cls: ir.Kl, To: addr,
+		Arg: [3]ir.Ref{{Kind: ir.RArg, Val: uint32(f.VarargStackOffset)}, ir.Undef, ir.Undef},
+	})
+	*ni = append(*ni, ir.Instruction{
+		Op: ir.Ostorel, Cls: ir.Kl,
+		Arg: [3]ir.Ref{addr, ap, ir.Undef},
+	})
+}
+
+func (t *ARM64Target) selvaarg(f *ir.Function, ni *[]ir.Instruction, ins *ir.Instruction) {
+	ap := ins.Arg[0]
+	p := f.NewTmp("vaarg", ir.Kl)
+	*ni = append(*ni, ir.Instruction{
+		Op: ir.Oload, Cls: ir.Kl, To: p,
+		Arg: [3]ir.Ref{ap, ir.Undef, ir.Undef},
+	})
+	next := f.NewTmp("vaarg", ir.Kl)
+	*ni = append(*ni, ir.Instruction{
+		Op: ir.Oadd, Cls: ir.Kl, To: next,
+		Arg: [3]ir.Ref{p, ir.NewInt(8), ir.Undef},
+	})
+	*ni = append(*ni, ir.Instruction{
+		Op: ir.Ostorel, Cls: ir.Kl,
+		Arg: [3]ir.Ref{next, ap, ir.Undef},
+	})
+	*ni = append(*ni, ir.Instruction{
+		Op: ir.Oload, Cls: ins.Cls, To: ins.To,
+		Arg: [3]ir.Ref{p, ir.Undef, ir.Undef},
+	})
 }
 
 func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.Instruction, call *ir.Instruction) {
@@ -484,6 +535,9 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 	for i := range args {
 		if args[i].Op == ir.Oargv {
 			variadic = true
+			continue
+		}
+		if args[i].Op == ir.Oarge {
 			continue
 		}
 		if variadic {
@@ -506,6 +560,13 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 
 	for i := range args {
 		if args[i].Op == ir.Oargv {
+			continue
+		}
+		if args[i].Op == ir.Oarge {
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Ocopy, Cls: ir.Kl, To: ir.PhysicalReg(X9),
+				Arg: [3]ir.Ref{args[i].Arg[0], ir.Undef, ir.Undef},
+			})
 			continue
 		}
 		c := &cargs[i]

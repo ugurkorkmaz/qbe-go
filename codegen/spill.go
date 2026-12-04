@@ -189,7 +189,8 @@ func constantInt(f *ir.Function, r ir.Ref) int {
 func markLiveAcrossCalls(f *ir.Function) {
 	for _, b := range f.Blocks {
 		for callIdx := range b.Ins {
-			if b.Ins[callIdx].Op != ir.Ocall {
+			op := b.Ins[callIdx].Op
+			if op != ir.Ocall && op != ir.Otlsaddr {
 				continue
 			}
 			usedAfter := make(map[uint32]bool)

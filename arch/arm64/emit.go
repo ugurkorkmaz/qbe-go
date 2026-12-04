@@ -296,6 +296,8 @@ func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 		t.emitMadd(ins, f)
 	case ir.Oblit:
 		t.emitBlit(ins, f)
+	case ir.Otlsaddr:
+		t.emitTlsAddr(ins, f)
 	case ir.Ocall:
 		t.flushPendingCmp(f)
 		if ins.Arg[0].Kind == ir.RReg {
@@ -585,11 +587,46 @@ func (t *ARM64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), "%s:\n", done)
 }
 
-func (t *ARM64Target) emitAlloc(ins ir.Instruction, size int, f *ir.Function) {
-	if t.err == nil {
-		t.err = fmt.Errorf("arm64: alloc%d is not supported", size)
+func (t *ARM64Target) emitTlsAddr(ins ir.Instruction, f *ir.Function) {
+	if !t.Apple {
+		if t.err == nil {
+			t.err = fmt.Errorf("arm64: thread-local storage is only supported on arm64_apple")
+		}
+		return
 	}
-	fmt.Fprintf(t.w(), "\t// unsupported alloc%d\n", size)
+	sym := t.formatRef(ins.Arg[0], ir.Kl, f)
+	dst := t.formatRef(ins.To, ir.Kl, f)
+	fmt.Fprintf(t.w(), "\tadrp x0, %s@TLVPPAGE\n", sym)
+	fmt.Fprintf(t.w(), "\tldr x0, [x0, %s@TLVPPAGEOFF]\n", sym)
+	fmt.Fprintf(t.w(), "\tldr x8, [x0]\n")
+	fmt.Fprintf(t.w(), "\tblr x8\n")
+	if dst != "x0" {
+		fmt.Fprintf(t.w(), "\tmov %s, x0\n", dst)
+	}
+}
+
+func (t *ARM64Target) emitAlloc(ins ir.Instruction, size int, f *ir.Function) {
+	// Constant allocations are turned into frame slots by lowerAllocs.
+	// Dynamic sizes adjust SP; round to 16 bytes to keep the stack aligned.
+	dst := t.formatRef(ins.To, ir.Kl, f)
+	if ins.Arg[0].Kind == ir.RCon || ins.Arg[0].Kind == ir.RInt {
+		val := uint64(ins.Arg[0].Val)
+		if ins.Arg[0].Kind == ir.RCon {
+			val = f.Constants[ins.Arg[0].Val].Val
+		}
+		t.emitMoveImm("x16", val, true)
+	} else {
+		src := t.formatRef(ins.Arg[0], ir.Kl, f)
+		if src != "x16" {
+			fmt.Fprintf(t.w(), "\tmov x16, %s\n", src)
+		}
+	}
+	fmt.Fprintf(t.w(), "\tadd x16, x16, #15\n")
+	fmt.Fprintf(t.w(), "\tand x16, x16, #-16\n")
+	fmt.Fprintf(t.w(), "\tsub sp, sp, x16\n")
+	if dst != "sp" {
+		fmt.Fprintf(t.w(), "\tmov %s, sp\n", dst)
+	}
 }
 
 func (t *ARM64Target) emitCmpOnly(ins ir.Instruction, f *ir.Function) {
@@ -752,13 +789,31 @@ func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 
 func (t *ARM64Target) EmitData(d *ir.Data) {
 	pfx := t.symPrefix()
+	if d.Thread {
+		fmt.Fprintf(t.w(), ".section __DATA,__thread_vars,thread_local_variables\n")
+		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
+		fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
+		fmt.Fprintf(t.w(), "\t.quad __tlv_bootstrap\n")
+		fmt.Fprintf(t.w(), "\t.quad 0\n")
+		fmt.Fprintf(t.w(), "\t.quad %s%s$tlv$init\n", pfx, d.Label)
+		fmt.Fprintf(t.w(), ".section __DATA,__thread_data,thread_local_regular\n")
+		fmt.Fprintf(t.w(), ".p2align 3\n")
+		fmt.Fprintf(t.w(), "%s%s$tlv$init:\n", pfx, d.Label)
+		t.emitDataItems(d.Items, pfx)
+		return
+	}
+
 	fmt.Fprintf(t.w(), ".data\n")
 	if d.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
 	}
 	fmt.Fprintf(t.w(), ".p2align 3\n")
 	fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
-	for _, item := range d.Items {
+	t.emitDataItems(d.Items, pfx)
+}
+
+func (t *ARM64Target) emitDataItems(items []ir.DataItem, pfx string) {
+	for _, item := range items {
 		switch item.Type {
 		case "b":
 			if item.Label != "" {

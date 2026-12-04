@@ -8,11 +8,11 @@ func (ins Instruction) HasSideEffects() bool {
 		return true
 	// Parameters must survive DCE so ABI classification still sees every
 	// declared parameter in order.
-	case Opar, Oparc:
+	case Opar, Oparc, Opare:
 		return true
 	case Ocall:
 		return true
-	case Oarg, Oargc, Oargv:
+	case Oarg, Oargc, Oarge, Oargv:
 		return true
 	case Oblit:
 		return true
