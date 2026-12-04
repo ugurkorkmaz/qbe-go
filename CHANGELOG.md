@@ -26,6 +26,8 @@ All notable changes to this project will be documented in this file.
 - Dynamic-size `alloc` via 16-byte-aligned stack adjustment.
 - Enabled the upstream `env`, `tls`, `vararg1`, and `vararg2` tests.
 - Compile-time benchmarks in `bench/`.
+- Test-only language frontend harness and a Brainfuck reference frontend under
+  `test/frontends/`.
 
 ### Changed
 

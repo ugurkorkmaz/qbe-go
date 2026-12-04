@@ -696,6 +696,22 @@ go test ./test -run 'TestOriginalCompile/abi1.ssa' -v
 QBE_RUNTIME=1 go test ./test -run 'TestOriginalRuntime/abi1.ssa' -v
 ```
 
+### Test-only language frontends
+
+`test/frontends/` contains small language frontends that emit QBE SSA and push
+it through the same backend pipeline as the CLI. They are intentionally kept
+under `test/` rather than exposed as production commands.
+
+The Brainfuck frontend is the reference implementation. It covers loops, phis,
+memory access, libc I/O, and nested control flow. See
+[`test/frontends/README.md`](test/frontends/README.md) for the frontend API and
+instructions for adding another language.
+
+```sh
+go test ./test/frontends/...
+QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
+```
+
 ### Benchmarks
 
 ```sh
@@ -772,6 +788,7 @@ the M1 development machine.
 | `arch/arm64/` | ARM64 lowering, AAPCS64 ABI, peepholes, and assembly emission. |
 | `arch/amd64/` | Stub for a future AMD64 backend. |
 | `test/` | Upstream-derived `.ssa` corpus and safe test harness. |
+| `test/frontends/` | Test-only language frontends and their shared harness. |
 | `bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |
 
