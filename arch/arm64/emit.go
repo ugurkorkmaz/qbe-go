@@ -154,7 +154,7 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block) {
 		// Branch fusion: cmp + b.cond. When one arm is the following block,
 		// invert the condition and leave the other arm as the fallthrough.
 		t.emitCmpOnly(*t.PendingCmp, f)
-		cond := t.cmpCond(t.PendingCmp.Op)
+		cond := swappedCmpCond(t.cmpCond(t.PendingCmp.Op), *t.PendingCmp)
 		switch {
 		case b.S2 == next:
 			fmt.Fprintf(t.w(), "\tb.%s %s%s_%d\n", cond, lblPrefix, f.Name, b.S1.Id)
@@ -780,8 +780,7 @@ func (t *ARM64Target) emitCmpOnly(ins ir.Instruction, f *ir.Function) {
 		src2 := t.floatOperand(ins.Arg[1], ins.Cls, f, scratchFPR1)
 		fmt.Fprintf(t.w(), "\tfcmp %s, %s\n", src1, src2)
 	} else {
-		src1 := t.intOperand(ins.Arg[0], ins.Cls, f, scratchGPR0)
-		src2 := t.intOperand(ins.Arg[1], ins.Cls, f, scratchGPR1)
+		src1, src2 := t.cmpOperands(ins, f)
 		fmt.Fprintf(t.w(), "\tcmp %s, %s\n", src1, src2)
 	}
 }

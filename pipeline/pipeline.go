@@ -173,6 +173,13 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 		return err
 	}
 	debugStage(opts, "register allocation", f)
+	// Register allocation can turn copy-only blocks into empty blocks. Remove
+	// that scaffolding before the emitter chooses its fallthrough layout.
+	opt.SimplifyCFG(f)
+	if err := verify("post-allocation CFG simplification", f, false, opts); err != nil {
+		return err
+	}
+	debugStage(opts, "post-allocation CFG simplification", f)
 	return nil
 }
 

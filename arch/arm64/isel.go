@@ -169,9 +169,60 @@ func (t *ARM64Target) emitCmp(cond string, ins ir.Instruction, f *ir.Function) {
 		src2 := t.floatOperand(ins.Arg[1], ins.Cls, f, scratchFPR1)
 		fmt.Fprintf(t.w(), "\tfcmp %s, %s\n", src1, src2)
 	} else {
-		src1 := t.intOperand(ins.Arg[0], ins.Cls, f, scratchGPR0)
-		src2 := t.intOperand(ins.Arg[1], ins.Cls, f, scratchGPR1)
+		src1, src2 := t.cmpOperands(ins, f)
 		fmt.Fprintf(t.w(), "\tcmp %s, %s\n", src1, src2)
 	}
-	fmt.Fprintf(t.w(), "\tcset %s, %s\n", t.formatRef(ins.To, ir.Kw, f), cond)
+	fmt.Fprintf(t.w(), "\tcset %s, %s\n", t.formatRef(ins.To, ir.Kw, f), swappedCmpCond(cond, ins))
+}
+
+// cmpOperands formats the two integer compare operands. ARM64 only permits
+// an immediate in the second position, so a constant on the left is swapped
+// with its inverse condition applied by the caller.
+func (t *ARM64Target) cmpOperands(ins ir.Instruction, f *ir.Function) (string, string) {
+	left, right := ins.Arg[0], ins.Arg[1]
+	if isConstRef(left) && !isConstRef(right) {
+		return t.intOperand(right, ins.Cls, f, scratchGPR0), t.cmpOperand(left, ins.Cls, f, scratchGPR1)
+	}
+	return t.intOperand(left, ins.Cls, f, scratchGPR0), t.cmpOperand(right, ins.Cls, f, scratchGPR1)
+}
+
+// cmpOperand keeps small integer constants as cmp immediates instead of
+// materializing them into a scratch register first.
+func (t *ARM64Target) cmpOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch int) string {
+	if r.Kind == ir.RCon || r.Kind == ir.RInt {
+		val := uint64(r.Val)
+		if r.Kind == ir.RCon {
+			val = f.Constants[r.Val].Val
+		}
+		if val <= 4095 {
+			return fmt.Sprintf("#%d", val)
+		}
+	}
+	return t.intOperand(r, cls, f, scratch)
+}
+
+func swappedCmpCond(cond string, ins ir.Instruction) string {
+	if ins.Cls.IsFloat() || !isConstRef(ins.Arg[0]) || isConstRef(ins.Arg[1]) {
+		return cond
+	}
+	switch cond {
+	case "lt":
+		return "gt"
+	case "gt":
+		return "lt"
+	case "le":
+		return "ge"
+	case "ge":
+		return "le"
+	case "lo":
+		return "hi"
+	case "hi":
+		return "lo"
+	case "ls":
+		return "hs"
+	case "hs":
+		return "ls"
+	default:
+		return cond
+	}
 }

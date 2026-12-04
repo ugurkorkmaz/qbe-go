@@ -9,10 +9,10 @@ go test ./bench -bench . -benchmem
 Representative results on an Apple M1 (darwin/arm64), Go 1.27:
 
 ```text
-BenchmarkParseMandel-8       65837 ns/op   45776 B/op    151 allocs/op
-BenchmarkCompileMandel-8    293668 ns/op  243284 B/op   2340 allocs/op
-BenchmarkCompileSpill1-8    249835 ns/op  202886 B/op   1867 allocs/op
-BenchmarkCompileGVNLoop-8     80221 ns/op   94769 B/op    776 allocs/op
+BenchmarkParseMandel-8       40625 ns/op   45776 B/op    151 allocs/op
+BenchmarkCompileMandel-8    183326 ns/op  243176 B/op   2230 allocs/op
+BenchmarkCompileSpill1-8    155473 ns/op  202704 B/op   1809 allocs/op
+BenchmarkCompileGVNLoop-8     50351 ns/op   94492 B/op    707 allocs/op
 ```
 
 Runtime behavior is covered by the opt-in harness in `../test`:

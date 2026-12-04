@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Empty-block bypass and single-predecessor CFG merging after register
+  allocation.
+- Immediate and swapped integer compare operands for smaller ARM64 output.
+- Semantic/differential coverage for allocation-backed loops, blits, branch
+  phis, and pointer-call memory access (36 generated cases).
+- New parser and pipeline fuzz seeds for those memory and loop shapes.
+
+### Changed
+
+- Allocation promotion now reconstructs SSA only for newly promoted fields,
+  preserving existing phis and loop-carried values.
+- Call-live callee-saved allocation is capped more tightly to reduce
+  prologue/epilogue save traffic on small functions.
+- Register-allocation coalescing allocates member lists lazily, reducing
+  compile-time allocations.
+
 ## [v0.5.0] - 2026-12-05
 
 This release focuses on backend quality: global register allocation with copy

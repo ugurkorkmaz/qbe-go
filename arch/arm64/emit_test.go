@@ -59,6 +59,18 @@ func assertNotContains(t *testing.T, asm, want string) {
 	}
 }
 
+func TestIntegerCompareUsesImmediate(t *testing.T) {
+	b := builder.NewBuilder("cmp_immediate")
+	b.Block("start")
+	p := b.Param(ir.Kw, "p")
+	c := b.Compare(ir.Ocsltw, ir.Kw, b.Con(0), p)
+	b.Ret(ir.Kw, c)
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "#0")
+	assertNotContains(t, asm, "cmp #0")
+}
+
 func TestBranchFallthroughElision(t *testing.T) {
 	b := builder.NewBuilder("fallthrough")
 	start := b.Block("start")

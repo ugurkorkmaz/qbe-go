@@ -328,6 +328,7 @@ there is only one implementation of the pass order and lowering contract.
 | `codegen.Spill` | Rewrites high-pressure temporaries to frame slots using loop-depth-aware costs. |
 | `target.ABI0` | Lowers parameters, calls, returns, aggregates, variadics, `env`, and TLS to the target calling convention. |
 | `codegen.RegAllocator` | Builds a global interference graph, coalesces copy-related live ranges, and colors temporaries into physical registers. |
+| `opt.SimplifyCFG` | Removes empty jump blocks and merges fallthrough blocks after allocation, improving branch layout. |
 | `target.Emit` | Emits ARM64 instructions, frame prologue/epilogue, data, and symbol references. |
 
 ### Pipeline contract
@@ -693,23 +694,28 @@ assumptions.
 
 As of v0.5.0, emitted assembly sizes on the test workloads compare as follows:
 
-| Workload | Before | After |
+| Workload | v0.5.0 | Current |
 |---|---:|---:|
-| `sum` | 25 ins / 460 B | 20 ins / 403 B |
-| `mandel` | 115 ins / 2310 B | 88 ins / 1885 B |
-| `collatz` | 69 ins / 1327 B | 54 ins / 1155 B |
-| `spill1` | 170 ins / 3195 B | 82 ins / 1418 B |
-| `tls` | 226 ins / 4409 B | 202 ins / 3981 B |
-| `strspn` | 61 ins / 1269 B | 32 ins / 825 B |
-| `load2` | 180 ins / 3674 B | 20 ins / 382 B |
-| `load3` | 66 ins / 1330 B | 31 ins / 653 B |
-| `ldbits` | 61 ins / 1256 B | 21 ins / 558 B |
+| `sum` | 20 ins / 403 B | 19 ins / 388 B |
+| `mandel` | 88 ins / 1885 B | 84 ins / 1767 B |
+| `collatz` | 54 ins / 1155 B | 50 ins / 1059 B |
+| `spill1` | 82 ins / 1418 B | 81 ins / 1391 B |
+| `tls` | 202 ins / 3981 B | 202 ins / 3981 B |
+| `strspn` | 32 ins / 825 B | 29 ins / 675 B |
+| `load2` | 20 ins / 382 B | 20 ins / 382 B |
+| `load3` | 31 ins / 653 B | 28 ins / 579 B |
+| `ldbits` | 21 ins / 558 B | 21 ins / 442 B |
+| `ifc` | 100 ins / 2814 B | 87 ins / 2423 B |
+| `queen` | 237 ins / 4556 B | 229 ins / 4361 B |
+| `vararg2` | 671 ins / 13417 B | 639 ins / 13042 B |
 
 `strspn` loses its entire fixed frame after allocation promotion, `load2`/`load3`
 collapse their blits and then propagate the copied bytes, and `spill1` keeps all
-17 loop values in registers with no stack spills. The remaining reductions come
-from global coalescing, call-live callee-saved allocation, branch fallthrough
-elision, GVN, address folding, copy propagation, and `madd`/`msub` fusion.
+17 loop values in registers with no stack spills. The latest reductions also
+remove empty CFG scaffolding, preserve fewer call-live values in callee-saved
+registers, and use immediate/swapped compare operands. The remaining gains come
+from global coalescing, GVN, address folding, copy propagation, and
+`madd`/`msub` fusion.
 
 ---
 
@@ -749,11 +755,13 @@ QBE_RUNTIME=1 go test ./test -run TestOriginalRuntime -v
 
 The runtime suite also includes generated tests under `test/`:
 
-- `test/semantic` generates deterministic random programs with a known expected
+- `test/semantic` generates 36 deterministic programs with a known expected
   exit code. It covers arithmetic expressions, loops with phis, branches,
-  memory loads/stores, and calls with up to five arguments.
-- `test/differential` compiles the same programs twice: once with the full
-  optimizer and once with optimizations disabled, then compares both results.
+  memory loads/stores, allocation-backed loop counters, blits, branch phis, and
+  pointer arguments passed to helper functions.
+- `test/differential` compiles the same generated programs twice: once with the
+  full optimizer and once with optimizations disabled, then compares both
+  results.
 - `test/regalloc` generates high-register-pressure programs around and above
   the 22-GPR limit, with and without call-live values.
 - `test/abi` exercises ten-argument calls and mixed integer/floating/stack
@@ -794,7 +802,9 @@ go test ./pipeline -run '^$' -fuzz '^FuzzCompileSSA$' -fuzztime=30s
 ```
 
 The pipeline target covers parsing, SSA analyses, optimization, spilling, ABI
-lowering, register allocation, and emission. Generated crash corpora are kept
+lowering, register allocation, and emission. Its seed corpus now includes
+allocation-backed loops, constant blits, pointer-call memory access, and both
+parser and full-pipeline coverage of these shapes. Generated crash corpora are kept
 under the package's `testdata/fuzz/` directory and become regression tests. A
 separate nightly workflow runs five-minute fuzz sessions for both targets.
 
@@ -881,10 +891,10 @@ below are from an Apple M1 development machine running Go 1.27.4.
 
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
-| `BenchmarkParseMandel` | ≈ 65.8 µs/op | 45.8 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 294 µs/op | 243 KB/op | 2,340 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 250 µs/op | 203 KB/op | 1,867 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 80.2 µs/op | 94.8 KB/op | 776 allocs/op |
+| `BenchmarkParseMandel` | ≈ 40.6 µs/op | 45.8 KB/op | 151 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 183 µs/op | 243 KB/op | 2,230 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 155 µs/op | 203 KB/op | 1,809 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 50.4 µs/op | 94.5 KB/op | 707 allocs/op |
 
 The benchmark workloads cover:
 
@@ -897,8 +907,10 @@ The benchmark workloads cover:
 The benchmark pipeline matches the CLI exactly:
 
 ```text
-Prepare -> Simplify -> SCCP -> GVN -> MemoryOpt -> DCE -> CopyProp -> PhiElim
-        -> Spill -> ABI0 -> RegAlloc -> Emit
+Prepare -> SplitBlockLocalDefs -> Simplify -> SCCP -> LowerBlits
+        -> FoldConstantMemory -> SCCP -> GVN -> MemoryOpt -> PromoteAllocs
+        -> DCE -> CopyProp -> PhiElim -> Spill -> ABI0
+        -> RegAlloc -> SimplifyCFG -> Emit
 ```
 
 ---
@@ -909,8 +921,8 @@ The backend currently favors compact, predictable code:
 
 - **Global register allocation.** Interference graph coloring with copy
   coalescing, global liveness, and precolored ABI registers.
-- **Call-live callee-saved allocation.** Values crossing calls stay in
-  callee-saved registers when they fit instead of being spilled unconditionally.
+- **Call-live allocation.** A small callee-saved budget keeps the hottest
+  call-live values in registers while the rest are spill-costed.
 - **Loop-aware spilling.** Spill costs include loop depth and use/def
   information; the safe limits are 22 GPRs / 28 FPRs.
 - **Stack-slot promotion.** Non-escaping scalar and field allocations become
@@ -919,6 +931,10 @@ The backend currently favors compact, predictable code:
   escape analysis, offset-sensitive invalidation, and constant-byte folding.
 - **Blit lowering.** Small non-overlapping blits become load/store pairs before
   GVN and memory folding.
+- **CFG cleanup.** After register allocation has removed self-copies, empty
+  jump blocks and redundant single-predecessor blocks are removed.
+- **Compare lowering.** Integer compares use immediate operands and swap
+  constant-left operands with the inverse condition.
 - **Address folding and instruction fusion.** `add base, constant` becomes an
   addressing mode, and ARM64 `madd`/`msub` patterns replace separate
   multiply/add sequences where legal.
@@ -926,8 +942,8 @@ The backend currently favors compact, predictable code:
   branches use inverted conditions where appropriate.
 
 Compile time remains lightweight: `BenchmarkCompileMandel` is approximately
-294 µs/op on the M1 development machine, including verification and
-optimization.
+183 µs/op on the M1 development machine, including verification and
+optimization, and allocator coalescing uses fewer temporary allocations.
 
 ---
 
@@ -1074,10 +1090,11 @@ independently implemented backend that follows QBE's IR design and validates
 itself against a substantial portion of the upstream test corpus.
 
 On the representative `arm64_apple` workloads, object `__TEXT` sizes now match
-or beat C QBE for several tests, including `mandel` (352 B both), `ldbits`
-(84 B both), `collatz` (216 B vs 236 B), and `load2` (80 B vs 188 B). The
-largest remaining gaps are variadic-heavy and control-flow-heavy programs; for
-example `vararg2` is 2684 B vs 2596 B, and `queen` is 936 B vs 876 B.
+or beat C QBE for many tests, including `mandel` (336 B vs 352 B), `strspn`
+(116 B both), `ldbits` (84 B both), `collatz` (200 B vs 236 B), and `load2`
+(80 B vs 188 B). The largest remaining sample gaps are now control-flow/shape
+differences: `queen` is 904 B vs 876 B and `spill1` is 324 B vs 296 B. Variadic
+code is also competitive: `vararg2` is 2556 B vs 2596 B.
 
 ---
 

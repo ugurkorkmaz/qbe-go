@@ -36,6 +36,18 @@ func Generate(seed int64) []Case {
 	for i := 0; i < 4; i++ {
 		cases = append(cases, callCase(r, i))
 	}
+	for i := 0; i < 2; i++ {
+		cases = append(cases, allocLoopCase(r, i))
+	}
+	for i := 0; i < 2; i++ {
+		cases = append(cases, blitCase(r, i))
+	}
+	for i := 0; i < 2; i++ {
+		cases = append(cases, branchPhiCase(r, i))
+	}
+	for i := 0; i < 2; i++ {
+		cases = append(cases, callMemoryCase(r, i))
+	}
 	return cases
 }
 
@@ -229,6 +241,119 @@ export function w $main() {
 		Name: fmt.Sprintf("call/%02d", index),
 		SSA:  []byte(ssa),
 		Want: uint8(sum),
+	}
+}
+
+// allocLoopCase keeps a value in a stack allocation across a loop, exercising
+// allocation promotion and loop-carried phi insertion.
+func allocLoopCase(r *rand.Rand, index int) Case {
+	n := int32(r.Intn(12))
+	step := int32(r.Intn(256))
+	ssa := fmt.Sprintf(`export function w $main() {
+@start
+	%%p =l alloc4 4
+	storew 0, %%p
+	jmp @loop
+@loop
+	%%i =w phi @start 0, @body %%i1
+	%%c =w csltw %%i, %d
+	jnz %%c, @body, @done
+@body
+	%%v =w load %%p
+	%%v1 =w add %%v, %d
+	storew %%v1, %%p
+	%%i1 =w add %%i, 1
+	jmp @loop
+@done
+	%%r =w load %%p
+	ret %%r
+}
+`, n, step)
+	return Case{
+		Name: fmt.Sprintf("allocloop/%02d", index),
+		SSA:  []byte(ssa),
+		Want: uint8(n * step),
+	}
+}
+
+// blitCase exercises constant-size blit lowering followed by a load.
+func blitCase(r *rand.Rand, index int) Case {
+	value := int32(r.Intn(1 << 30))
+	ssa := fmt.Sprintf(`export function w $main() {
+@start
+	%%a =l alloc8 16
+	%%b =l alloc8 16
+	storew %d, %%a
+	blit %%a, %%b, 4
+	%%r =w load %%b
+	ret %%r
+}
+`, value)
+	return Case{
+		Name: fmt.Sprintf("blit/%02d", index),
+		SSA:  []byte(ssa),
+		Want: uint8(value),
+	}
+}
+
+// branchPhiCase feeds a phi from two branches, exercising CFG simplification,
+// phi elimination, and copy coalescing.
+func branchPhiCase(r *rand.Rand, index int) Case {
+	a := int32(r.Intn(17) - 8)
+	b := int32(r.Intn(17) - 8)
+	yes := int32(r.Intn(256))
+	no := int32(r.Intn(256))
+	want := no
+	if a < b {
+		want = yes
+	}
+	ssa := fmt.Sprintf(`export function w $main() {
+@start
+	%%c =w csltw %d, %d
+	jnz %%c, @then, @else
+@then
+	jmp @merge
+@else
+	jmp @merge
+@merge
+	%%x =w phi @then %d, @else %d
+	ret %%x
+}
+`, a, b, yes, no)
+	return Case{
+		Name: fmt.Sprintf("branchphi/%02d", index),
+		SSA:  []byte(ssa),
+		Want: uint8(want),
+	}
+}
+
+// callMemoryCase passes a stack allocation to a helper function, exercising
+// pointer arguments, calls, memory forwarding, and caller/callee state.
+func callMemoryCase(r *rand.Rand, index int) Case {
+	first := int32(r.Intn(128))
+	second := int32(r.Intn(128))
+	ssa := fmt.Sprintf(`function w $bump(l %%p, w %%d) {
+@start
+	%%v =w load %%p
+	%%n =w add %%v, %%d
+	storew %%n, %%p
+	ret %%n
+}
+export function w $main() {
+@start
+	%%p =l alloc4 4
+	storew %d, %%p
+	%%a =w call $bump(l %%p, w %d)
+	%%b =w call $bump(l %%p, w %d)
+	%%r =w load %%p
+	%%out =w add %%r, %%b
+	ret %%out
+}
+`, first, second, second)
+	return Case{
+		Name: fmt.Sprintf("callmemory/%02d", index),
+		SSA:  []byte(ssa),
+		Want: uint8(first + second + second + (first + second + second)),
 	}
 }
 
