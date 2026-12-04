@@ -32,7 +32,9 @@ All notable changes to this project will be documented in this file.
   `test/frontends/`, including a `bfc` command and a varied example corpus for
   terminal use.
 - Shared `pipeline` package used by the CLI, tests, benchmarks, and frontends.
-- GitHub Actions CI for macOS arm64 tests/runtime tests and Linux build checks.
+- GitHub Actions CI for macOS arm64 tests/runtime tests, Linux build checks,
+  and short fuzz-smoke runs.
+- Parser and full-pipeline fuzz targets with regression corpus support.
 
 ### Changed
 
@@ -73,6 +75,8 @@ All notable changes to this project will be documented in this file.
 - Fix parallel-copy ordering in phi elimination.
 - Add original QBE test fixtures with safe compile/assemble tests and opt-in
   resource-limited runtime tests.
+- Reject functions without blocks and guard GVN against a missing entry block,
+  fixing a fuzzer-discovered nil dereference.
 
 ## [v0.1.0] - 2026-02-07
 

@@ -31,6 +31,20 @@ jobs:
           QBE_RUNTIME: "1"
         run: go test -count=1 ./test/... -timeout 400s
 
+  fuzz-smoke:
+    name: Fuzz smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Parser fuzzing
+        run: go test ./parser -run '^$' -fuzz '^FuzzParse$' -fuzztime=10s
+      - name: Pipeline fuzzing
+        run: go test ./pipeline -run '^$' -fuzz '^FuzzCompileSSA$' -fuzztime=10s
+
   linux-build:
     name: Build and test (Linux)
     runs-on: ubuntu-latest

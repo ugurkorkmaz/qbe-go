@@ -678,6 +678,20 @@ go test ./test -run 'TestOriginalCompile/abi1.ssa' -v
 QBE_RUNTIME=1 go test ./test -run 'TestOriginalRuntime/abi1.ssa' -v
 ```
 
+### Fuzzing
+
+The parser and the full SSA-to-assembly pipeline have fuzz targets. Normal
+`go test ./...` runs their seed corpus; active fuzzing is opt-in:
+
+```sh
+go test ./parser -run '^$' -fuzz '^FuzzParse$' -fuzztime=30s
+go test ./pipeline -run '^$' -fuzz '^FuzzCompileSSA$' -fuzztime=30s
+```
+
+The pipeline target covers parsing, SSA analyses, optimization, spilling, ABI
+lowering, register allocation, and emission. Generated crash corpora are kept
+under the package's `testdata/fuzz/` directory and become regression tests.
+
 ### Test-only language frontends
 
 `test/frontends/` contains small language frontends that emit QBE SSA and push
@@ -707,12 +721,14 @@ QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
 
 ### Continuous integration
 
-The workflow in `.github/workflows/ci.yml` runs two jobs:
+The workflow in `.github/workflows/ci.yml` runs three jobs:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   and the opt-in runtime suites.
 - **Linux build:** `go vet` and the platform-independent test suite, catching
   cross-platform build regressions without executing ARM64 binaries.
+- **Fuzz smoke:** short parser and pipeline fuzzing runs to catch panics in
+  error-recovery and lowering code.
 
 No secrets or external services are required. The same commands can be run
 locally:
