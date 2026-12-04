@@ -84,6 +84,11 @@ func CompileFunction(f *ir.Function, target arch.Target) error {
 func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options) error {
 	analysis.Prepare(f)
 	ssa := analysis.IsSSA(f)
+	if !ssa {
+		opt.SplitBlockLocalDefs(f)
+		ssa = analysis.IsSSA(f)
+		debugStage(opts, "split definitions", f)
+	}
 	if err := verify("prepare", f, ssa, opts); err != nil {
 		return err
 	}
@@ -100,6 +105,26 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 			return err
 		}
 		debugStage(opts, "SCCP", f)
+		memoryChanged := opt.LowerBlits(f)
+		if err := verify("blit lowering", f, ssa, opts); err != nil {
+			return err
+		}
+		debugStage(opts, "blit lowering", f)
+		if opt.FoldConstantMemory(f) {
+			memoryChanged = true
+		}
+		if err := verify("constant memory", f, ssa, opts); err != nil {
+			return err
+		}
+		debugStage(opts, "constant memory", f)
+		if memoryChanged {
+			// Memory folding exposes new integer constants and branches.
+			opt.SCCP(f)
+			if err := verify("SCCP after memory folding", f, ssa, opts); err != nil {
+				return err
+			}
+			debugStage(opts, "SCCP after memory folding", f)
+		}
 		opt.GVN(f)
 		if err := verify("GVN", f, ssa, opts); err != nil {
 			return err
@@ -110,6 +135,11 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 			return err
 		}
 		debugStage(opts, "memory optimization", f)
+		opt.PromoteAllocs(f)
+		if err := verify("stack promotion", f, ssa, opts); err != nil {
+			return err
+		}
+		debugStage(opts, "stack promotion", f)
 		opt.DCE(f)
 		if err := verify("DCE", f, ssa, opts); err != nil {
 			return err

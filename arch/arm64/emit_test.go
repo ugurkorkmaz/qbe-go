@@ -59,6 +59,20 @@ func assertNotContains(t *testing.T, asm, want string) {
 	}
 }
 
+func TestBranchFallthroughElision(t *testing.T) {
+	b := builder.NewBuilder("fallthrough")
+	start := b.Block("start")
+	next := b.Block("next")
+	b.SetBlock(start)
+	b.Jmp(next)
+	b.SetBlock(next)
+	b.Ret(ir.Kw, b.Con(0))
+
+	asm := compile(t, b.Build())
+	assertNotContains(t, asm, "b .Lfallthrough_1")
+	assertContains(t, asm, ".Lfallthrough_1:")
+}
+
 func TestDebugLineDirectives(t *testing.T) {
 	p := parser.NewParser(`export function w $dbg(w %a) {
 @start

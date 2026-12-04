@@ -57,7 +57,7 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 
 	t.CurrentGlobals = globals
 
-	for _, b := range f.Blocks {
+	for i, b := range f.Blocks {
 		lblPrefix := ".L"
 		if t.Apple {
 			lblPrefix = "L"
@@ -71,7 +71,11 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 			}
 			t.emitIns(ins, f)
 		}
-		t.emitJump(b, f)
+		var next *ir.Block
+		if i+1 < len(f.Blocks) {
+			next = f.Blocks[i+1]
+		}
+		t.emitJump(b, f, next)
 	}
 	return t.err
 }
@@ -140,18 +144,26 @@ func (t *ARM64Target) reg64Name(reg int) string {
 // If a delayed comparison matches the conditional jump, the compare sets
 // flags and a conditional branch replaces the materialized 0/1 value. All
 // other compares are flushed first so their result is available.
-func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function) {
+func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block) {
 	lblPrefix := ".L"
 	if t.Apple {
 		lblPrefix = "L"
 	}
 
 	if b.Jmp.Type == ir.Jjnz && t.PendingCmp != nil && t.PendingCmp.To == b.Jmp.Arg {
-		// Branch fusion: cmp + b.cond
+		// Branch fusion: cmp + b.cond. When one arm is the following block,
+		// invert the condition and leave the other arm as the fallthrough.
 		t.emitCmpOnly(*t.PendingCmp, f)
 		cond := t.cmpCond(t.PendingCmp.Op)
-		fmt.Fprintf(t.w(), "\tb.%s %s%s_%d\n", cond, lblPrefix, f.Name, b.S1.Id)
-		fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
+		switch {
+		case b.S2 == next:
+			fmt.Fprintf(t.w(), "\tb.%s %s%s_%d\n", cond, lblPrefix, f.Name, b.S1.Id)
+		case b.S1 == next:
+			fmt.Fprintf(t.w(), "\tb.%s %s%s_%d\n", invertCond(cond), lblPrefix, f.Name, b.S2.Id)
+		default:
+			fmt.Fprintf(t.w(), "\tb.%s %s%s_%d\n", cond, lblPrefix, f.Name, b.S1.Id)
+			fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
+		}
 		t.PendingCmp = nil
 		return
 	}
@@ -181,7 +193,9 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function) {
 		t.emitEpilogue(f)
 	case ir.Jjmp:
 		if b.S1 != nil {
-			fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S1.Id)
+			if b.S1 != next {
+				fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S1.Id)
+			}
 		} else {
 			t.emitEpilogue(f)
 		}
@@ -191,15 +205,59 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function) {
 			if b.Jmp.Arg.Kind == ir.RCon {
 				val = f.Constants[b.Jmp.Arg.Val].Val
 			}
-			if val != 0 {
-				fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S1.Id)
-			} else {
-				fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
+			target := b.S1
+			if val == 0 {
+				target = b.S2
+			}
+			if target != next {
+				fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, target.Id)
 			}
 			return
 		}
-		fmt.Fprintf(t.w(), "\tcbnz %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S1.Id)
-		fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
+		switch {
+		case b.S1 == next:
+			fmt.Fprintf(t.w(), "\tcbz %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S2.Id)
+		case b.S2 == next:
+			fmt.Fprintf(t.w(), "\tcbnz %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S1.Id)
+		default:
+			fmt.Fprintf(t.w(), "\tcbnz %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S1.Id)
+			fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
+		}
+	}
+}
+
+func invertCond(cond string) string {
+	switch cond {
+	case "eq":
+		return "ne"
+	case "ne":
+		return "eq"
+	case "lt":
+		return "ge"
+	case "ge":
+		return "lt"
+	case "le":
+		return "gt"
+	case "gt":
+		return "le"
+	case "lo":
+		return "hs"
+	case "hs":
+		return "lo"
+	case "ls":
+		return "hi"
+	case "hi":
+		return "ls"
+	case "mi":
+		return "pl"
+	case "pl":
+		return "mi"
+	case "vc":
+		return "vs"
+	case "vs":
+		return "vc"
+	default:
+		return cond
 	}
 }
 
