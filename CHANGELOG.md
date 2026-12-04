@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.5.0] - 2026-12-05
+
+This release focuses on backend quality: global register allocation with copy
+coalescing, stack-slot promotion, alias-aware memory optimization, blit
+lowering, constant-memory folding, and branch cleanup.
 
 ### Added
 
