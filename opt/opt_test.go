@@ -674,9 +674,10 @@ func TestPhiElimParallelCopies(t *testing.T) {
 	f := b.Build()
 	opt.PhiElim(f)
 
-	// Every source is snapshotted before a destination is written, so the
-	// @body self-edge can swap lo and hi safely.
-	check := func(blk *ir.Block, want int) {
+	// A swap on the @body self-edge needs snapshots before any destination is
+	// written. The @start edge has no source/destination overlap, so its two
+	// non-self copies can be emitted directly.
+	check := func(blk *ir.Block, wantSnaps, wantDests int) {
 		t.Helper()
 		var snaps, dests []ir.Instruction
 		for _, ins := range blk.Ins {
@@ -690,22 +691,23 @@ func TestPhiElimParallelCopies(t *testing.T) {
 				snaps = append(snaps, ins)
 			}
 		}
-		if len(snaps) != want || len(dests) != want {
+		if len(snaps) != wantSnaps || len(dests) != wantDests {
 			t.Fatalf("@%s: expected %d snapshots and %d destination copies, got %d/%d",
-				blk.Name, want, want, len(snaps), len(dests))
+				blk.Name, wantSnaps, wantDests, len(snaps), len(dests))
 		}
 		snapTmp := make(map[ir.Ref]bool)
 		for _, ins := range snaps {
 			snapTmp[ins.To] = true
 		}
 		for _, ins := range dests {
-			if !snapTmp[ins.Arg[0]] {
+			if wantSnaps > 0 && !snapTmp[ins.Arg[0]] {
 				t.Fatalf("@%s: destination copy does not read a snapshot: %+v", blk.Name, ins)
 			}
 		}
 	}
-	// @start defines all three phis. On the @body self-edge `self` is a
-	// self-assignment and is dropped, leaving two copies.
-	check(start, 3)
-	check(body, 2)
+	// @start defines all three phis with non-overlapping sources. On the
+	// @body self-edge `self` is a self-assignment and is dropped, leaving two
+	// copies; that edge swaps lo and hi and therefore needs snapshots.
+	check(start, 0, 3)
+	check(body, 2, 2)
 }

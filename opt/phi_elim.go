@@ -17,12 +17,10 @@ type phiCopy struct {
 // buildParallelCopies lowers a group of assignments that must happen in
 // parallel into sequential copies.
 //
-// Every source is read into a fresh temporary before any destination is
-// written. This is the conservative form of a parallel copy. Besides being
-// correct for swaps, it gives the register allocator a distinct definition
-// for each value flowing across the edge. Emitting direct copies here can
-// make several phi destinations share a register when the allocator has to
-// spill some of them, which would corrupt loop-carried values.
+// Copies that do not read another destination are emitted directly. Only
+// swap- or cycle-style groups need a snapshot of every source, which is taken
+// before any destination is written. This keeps the common loop-carried case
+// at one copy per phi instead of two.
 //
 // Self-assignments are dropped: they have no effect and would only add
 // pressure.
@@ -37,24 +35,52 @@ func buildParallelCopies(f *ir.Function, copies []phiCopy) []ir.Instruction {
 		return nil
 	}
 
-	out := make([]ir.Instruction, 0, 2*len(live))
+	dest := make(map[uint32]bool, len(live))
+	for _, cp := range live {
+		if cp.to.IsTmp() {
+			dest[cp.to.Val] = true
+		}
+	}
+
+	// Copies whose source is not another destination can run directly: no
+	// later assignment in the group can overwrite the source. Copies that
+	// read a destination need a snapshot taken before any destination is
+	// written so swaps and cycles preserve parallel semantics.
+	var out []ir.Instruction
 	tmps := make([]ir.Ref, len(live))
+	unsafe := make([]bool, len(live))
 	for i, cp := range live {
-		tmps[i] = f.NewTmp("phi", cp.cls)
-		out = append(out, ir.Instruction{
-			Op:  ir.Ocopy,
-			Cls: cp.cls,
-			To:  tmps[i],
-			Arg: [3]ir.Ref{cp.arg, ir.Undef, ir.Undef},
-		})
+		if cp.arg.IsTmp() && dest[cp.arg.Val] {
+			unsafe[i] = true
+			tmps[i] = f.NewTmp("phi", cp.cls)
+			out = append(out, ir.Instruction{
+				Op:  ir.Ocopy,
+				Cls: cp.cls,
+				To:  tmps[i],
+				Arg: [3]ir.Ref{cp.arg, ir.Undef, ir.Undef},
+			})
+		}
 	}
 	for i, cp := range live {
+		if unsafe[i] {
+			continue
+		}
 		out = append(out, ir.Instruction{
 			Op:  ir.Ocopy,
 			Cls: cp.cls,
 			To:  cp.to,
-			Arg: [3]ir.Ref{tmps[i], ir.Undef, ir.Undef},
+			Arg: [3]ir.Ref{cp.arg, ir.Undef, ir.Undef},
 		})
+	}
+	for i, cp := range live {
+		if unsafe[i] {
+			out = append(out, ir.Instruction{
+				Op:  ir.Ocopy,
+				Cls: cp.cls,
+				To:  cp.to,
+				Arg: [3]ir.Ref{tmps[i], ir.Undef, ir.Undef},
+			})
+		}
 	}
 	return out
 }
@@ -74,14 +100,14 @@ func buildParallelCopies(f *ir.Function, copies []phiCopy) []ir.Instruction {
 // If a predecessor has multiple successors, a critical-edge block is
 // created so the copies run only on the intended edge.
 //
-// All phi copies on one edge are parallel: every source is read before any
-// destination is written. Temporary snapshots implement swaps correctly:
+// All phi copies on one edge are parallel. Copies with independent sources are
+// emitted directly; copies whose source is also a destination use temporary
+// snapshots so swaps stay correct:
 //
 //	(a,b) = (b,a)
 //
 // CopyProp runs before this pass. It must not rewrite these parallel copy
-// groups, because the same destination is defined on several edges and the
-// snapshots enforce the parallel semantics.
+// groups, because the same destination is defined on several edges.
 func PhiElim(f *ir.Function) {
 	// Map: (Predecessor Block) -> (Successor Block) -> []phiCopy
 	edgeCopies := make(map[*ir.Block]map[*ir.Block][]phiCopy)
