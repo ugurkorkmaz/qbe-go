@@ -14,7 +14,17 @@ func (t *ARM64Target) Simplify(f *ir.Function) {
 		for i := range b.Ins {
 			ins := &b.Ins[i]
 
-			// 1. madd fusion: dst = (a * b) + c
+			// 1. Identity operations become copies. CopyProp/DCE or the
+			// emitter can then remove the move when possible.
+			if !ins.Cls.IsFloat() {
+				if src, ok := identitySource(f, ins); ok {
+					ins.Op = ir.Ocopy
+					ins.Arg = [3]ir.Ref{src, ir.Undef, ir.Undef}
+					continue
+				}
+			}
+
+			// 2. madd fusion: dst = (a * b) + c
 			if ins.Op == ir.Oadd && !ins.Cls.IsFloat() {
 				for n := 0; n < 2; n++ {
 					arg := ins.Arg[n]
@@ -40,7 +50,7 @@ func (t *ARM64Target) Simplify(f *ir.Function) {
 				}
 			}
 
-			// 2. msub fusion: dst = c - (a * b)
+			// 3. msub fusion: dst = c - (a * b)
 			if ins.Op == ir.Osub && !ins.Cls.IsFloat() {
 				arg0, arg1 := ins.Arg[0], ins.Arg[1]
 				if arg0.IsTmp() && arg1.IsTmp() {
@@ -59,7 +69,7 @@ func (t *ARM64Target) Simplify(f *ir.Function) {
 			}
 		}
 
-		// 3. Address folding.
+		// 4. Address folding.
 		//
 		// A common pattern is:
 		//   %addr =l add %base, 8
@@ -69,6 +79,100 @@ func (t *ARM64Target) Simplify(f *ir.Function) {
 		// The add becomes a NOP and DCE removes it.
 		t.foldAddresses(b, f)
 	}
+}
+
+// identitySource returns a source reference when an integer operation is an
+// identity or has a constant result that can be represented by a copy.
+func identitySource(f *ir.Function, ins *ir.Instruction) (ir.Ref, bool) {
+	arg0, arg1 := ins.Arg[0], ins.Arg[1]
+	if isConstRef(arg1) {
+		c := constValue(f, arg1)
+		switch ins.Op {
+		case ir.Oadd:
+			if c == 0 {
+				return arg0, true
+			}
+		case ir.Osub:
+			if c == 0 {
+				return arg0, true
+			}
+		case ir.Omul:
+			if c == 1 {
+				return arg0, true
+			}
+			if c == 0 {
+				return ir.NewInt(0), true
+			}
+		case ir.Oand:
+			if allOnes(f, arg1, ins.Cls) {
+				return arg0, true
+			}
+			if c == 0 {
+				return ir.NewInt(0), true
+			}
+		case ir.Oor:
+			if c == 0 {
+				return arg0, true
+			}
+			if allOnes(f, arg1, ins.Cls) {
+				return ir.NewInt(-1), true
+			}
+		case ir.Oxor:
+			if c == 0 {
+				return arg0, true
+			}
+		case ir.Oshl, ir.Oshr, ir.Osar:
+			if c == 0 {
+				return arg0, true
+			}
+		}
+	}
+	if isConstRef(arg0) {
+		c := constValue(f, arg0)
+		switch ins.Op {
+		case ir.Oadd:
+			if c == 0 {
+				return arg1, true
+			}
+		case ir.Omul:
+			if c == 1 {
+				return arg1, true
+			}
+			if c == 0 {
+				return ir.NewInt(0), true
+			}
+		case ir.Oand:
+			if allOnes(f, arg0, ins.Cls) {
+				return arg1, true
+			}
+			if c == 0 {
+				return ir.NewInt(0), true
+			}
+		case ir.Oor:
+			if c == 0 {
+				return arg1, true
+			}
+			if allOnes(f, arg0, ins.Cls) {
+				return ir.NewInt(-1), true
+			}
+		case ir.Oxor:
+			if c == 0 {
+				return arg1, true
+			}
+		}
+	}
+	return ir.Undef, false
+}
+
+func allOnes(f *ir.Function, r ir.Ref, cls ir.Class) bool {
+	if !isConstRef(r) {
+		return false
+	}
+	v := constValue(f, r)
+	if cls == ir.Kw {
+		return uint32(v) == ^uint32(0)
+	}
+	return uint64(v) == ^uint64(0)
 }
 
 // foldAddresses folds a same-block "%addr = add %base, constant" into each

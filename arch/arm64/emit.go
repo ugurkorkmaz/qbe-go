@@ -32,6 +32,10 @@ func (t *ARM64Target) symPrefix() string {
 func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
 	pfx := t.symPrefix()
+	if t.Debug && !t.fileEmitted && t.SourceFile != "" {
+		fmt.Fprintf(t.w(), ".file 1 %q\n", t.SourceFile)
+		t.fileEmitted = true
+	}
 	fmt.Fprintf(t.w(), ".text\n")
 	if f.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, f.Name)
@@ -62,6 +66,9 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 
 		t.PendingCmp = nil
 		for _, ins := range b.Ins {
+			if t.Debug && t.fileEmitted && ins.Line != 0 {
+				fmt.Fprintf(t.w(), "\t.loc 1 %d 0\n", ins.Line)
+			}
 			t.emitIns(ins, f)
 		}
 		t.emitJump(b, f)

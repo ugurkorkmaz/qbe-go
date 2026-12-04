@@ -103,10 +103,13 @@ var paramFPR = []int{V0, V1, V2, V3, V4, V5, V6, V7}
 // TLS descriptors, and the Apple variadic calling convention.
 type ARM64Target struct {
 	Apple          bool
+	Debug          bool     // emit source line directives
+	SourceFile     string   // source path used by debug line directives
 	CurrentGlobals []string // globals list used to resolve RSym references
 	Out            io.Writer
 	PendingCmp     *ir.Instruction // comparison delayed for branch fusion
 	blitSeq        uint32          // unique labels for inline blit loops
+	fileEmitted    bool            // .file directive has been written
 	err            error           // first unsupported-opcode/data error
 }
 

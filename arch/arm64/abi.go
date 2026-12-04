@@ -1,6 +1,7 @@
 package arm64
 
 import (
+	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -438,6 +439,10 @@ func (t *ARM64Target) ABI0(f *ir.Function) {
 		}
 		b.Ins = lowerIns
 	}
+
+	// ABI lowering replaces parameters, calls, returns, and stack arguments.
+	// Register allocation consumes this liveness information directly.
+	analysis.Liveness(f)
 }
 
 // setupRetPtr saves the hidden sret pointer (x8) into a frame slot for

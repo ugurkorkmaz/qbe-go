@@ -104,6 +104,22 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 	}
 	state.Live.Reset()
 
+	// Physical registers used as inputs are not represented by temporaries,
+	// so liveness does not reserve them. Parameter copies are a common case:
+	// x0..x7 must stay live until their copies at the top of the block, or a
+	// later temporary can be assigned one of them and overwrite the incoming
+	// argument.
+	physIn, physUses := blockPhysicalInputs(b)
+	// A single incoming register cannot be overwritten by another incoming
+	// argument. Reserve only when multiple physical inputs are live, where a
+	// destination register can otherwise clobber a later parameter copy.
+	reservePhysical := len(physIn) > 1
+	if reservePhysical {
+		for reg := range physIn {
+			ra.takeReg(state, 0, reg)
+		}
+	}
+
 	// If a live-in value had a preferred incoming register but the allocator
 	// had to choose another one, a copy at block entry fixes the mismatch.
 	type remap struct {
@@ -154,11 +170,15 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 
 	for i := len(b.Ins) - 1; i >= 0; i-- {
 		ins := &b.Ins[i]
+		copyFav := -1
 		if ins.To.IsTmp() {
 			tid := ins.To.Val
 			if reg, ok := state.TtoR[tid]; ok {
 				if !dryRun {
 					ins.To = ir.PhysicalReg(reg)
+				}
+				if ins.Op == ir.Ocopy {
+					copyFav = reg
 				}
 				// A loop-carried value can be both live-in and redefined
 				// in this block. Its incoming value is used before the
@@ -177,11 +197,17 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 				if !dryRun {
 					ins.To = ir.PhysicalReg(reg)
 				}
+				if ins.Op == ir.Ocopy {
+					copyFav = reg
+				}
 				if !b.In.Has(tid) {
 					ra.freeReg(state, tid, reg)
 				}
 			}
 		} else if ins.To.Kind == ir.RReg {
+			if ins.Op == ir.Ocopy {
+				copyFav = int(ins.To.Val)
+			}
 			ra.freeReg(state, 0, int(ins.To.Val))
 		}
 		for n := 0; n < 3; n++ {
@@ -191,8 +217,8 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 				reg, ok := state.TtoR[tid]
 				if !ok {
 					fav := -1
-					if ins.Op == ir.Ocopy && ins.To.Kind == ir.RReg {
-						fav = int(ins.To.Val)
+					if ins.Op == ir.Ocopy && copyFav >= 0 {
+						fav = copyFav
 					}
 					reg = ra.assign(state, tid, fav, globalLiveAcrossCalls[tid], -1)
 				}
@@ -200,7 +226,14 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 					*arg = ir.PhysicalReg(reg)
 				}
 			} else if arg.Kind == ir.RReg {
-				ra.takeReg(state, 0, int(arg.Val))
+				reg := int(arg.Val)
+				ra.takeReg(state, 0, reg)
+				if reservePhysical && physUses[reg] > 0 {
+					physUses[reg]--
+					if physUses[reg] == 0 {
+						ra.freeReg(state, 0, reg)
+					}
+				}
 			}
 		}
 	}
@@ -222,6 +255,39 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 			}
 		}
 	}
+}
+
+// blockPhysicalInputs returns physical registers that are live on entry to a
+// block (used before being defined) and the number of input uses of every
+// physical register in the block.
+func blockPhysicalInputs(b *ir.Block) (map[int]bool, map[int]int) {
+	defined := make(map[int]bool)
+	liveIn := make(map[int]bool)
+	uses := make(map[int]int)
+
+	noteUse := func(r ir.Ref) {
+		if r.Kind != ir.RReg {
+			return
+		}
+		reg := int(r.Val)
+		uses[reg]++
+		if !defined[reg] {
+			liveIn[reg] = true
+		}
+	}
+
+	for i := range b.Ins {
+		ins := &b.Ins[i]
+		for _, arg := range ins.Arg {
+			noteUse(arg)
+		}
+		if ins.To.Kind == ir.RReg {
+			defined[int(ins.To.Val)] = true
+		}
+	}
+	noteUse(b.Jmp.Arg)
+
+	return liveIn, uses
 }
 
 // getForbidden returns a register that cannot be used for the result because
