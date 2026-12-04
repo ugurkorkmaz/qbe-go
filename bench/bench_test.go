@@ -7,11 +7,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
-	"github.com/ugurkorkmaz/qbe-go/codegen"
-	"github.com/ugurkorkmaz/qbe-go/opt"
 	"github.com/ugurkorkmaz/qbe-go/parser"
+	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
 const gvnLoopSource = `
@@ -47,26 +45,9 @@ func readTest(tb testing.TB, name string) string {
 // compileSource runs the same phases as the CLI and discards assembly.
 func compileSource(tb testing.TB, source string) {
 	tb.Helper()
-	p := parser.NewParser(source)
-	funcs := p.Parse()
-	if err := p.Err(); err != nil {
-		tb.Fatal(err)
-	}
 	target := &arm64.ARM64Target{Apple: true, Out: io.Discard}
-	globals := p.GetGlobals()
-	for _, f := range funcs {
-		analysis.Prepare(f)
-		target.Simplify(f)
-		opt.GVN(f)
-		opt.DCE(f)
-		opt.CopyProp(f)
-		opt.PhiElim(f)
-		codegen.Spill(f, target)
-		target.ABI0(f)
-		codegen.NewRegAllocator(f, target).Allocate()
-		if err := target.Emit(f, globals); err != nil {
-			tb.Fatal(err)
-		}
+	if err := pipeline.CompileSSA([]byte(source), target); err != nil {
+		tb.Fatal(err)
 	}
 }
 

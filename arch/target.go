@@ -19,6 +19,9 @@ type Target interface {
 	NFPR() int
 	// RegName formats a register ID for assembly output.
 	RegName(r int) string
+	// Simplify applies target-specific peepholes before generic
+	// optimization and register allocation.
+	Simplify(f *ir.Function)
 	// ABI0 lowers calls, returns, parameters, and stack arguments to the
 	// target calling convention. It runs before register allocation.
 	ABI0(f *ir.Function)

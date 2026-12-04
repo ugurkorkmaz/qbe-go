@@ -23,11 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
-	"github.com/ugurkorkmaz/qbe-go/codegen"
-	"github.com/ugurkorkmaz/qbe-go/opt"
-	"github.com/ugurkorkmaz/qbe-go/parser"
+	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
 // These are the upstream QBE tests that only use features implemented by
@@ -168,33 +165,12 @@ func compileFile(t *testing.T, path string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := parser.NewParser(string(src))
-	funcs := p.Parse()
-	if err := p.Err(); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
 
 	target := &arm64.ARM64Target{Apple: true}
 	var out bytes.Buffer
 	target.Out = &out
-	globals := p.GetGlobals()
-
-	for _, d := range p.GetData() {
-		target.EmitData(d)
-	}
-	for _, f := range funcs {
-		analysis.Prepare(f)
-		target.Simplify(f)
-		opt.GVN(f)
-		opt.DCE(f)
-		opt.CopyProp(f)
-		opt.PhiElim(f)
-		codegen.Spill(f, target)
-		target.ABI0(f)
-		codegen.NewRegAllocator(f, target).Allocate()
-		if err := target.Emit(f, globals); err != nil {
-			t.Fatalf("emit %s: %v", f.Name, err)
-		}
+	if err := pipeline.CompileSSA(src, target); err != nil {
+		t.Fatalf("compile: %v", err)
 	}
 	return out.Bytes()
 }

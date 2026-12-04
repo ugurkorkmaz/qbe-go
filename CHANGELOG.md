@@ -29,6 +29,8 @@ All notable changes to this project will be documented in this file.
 - Test-only language frontend harness and a Brainfuck reference frontend under
   `test/frontends/`, including a `bfc` command and a varied example corpus for
   terminal use.
+- Shared `pipeline` package used by the CLI, tests, benchmarks, and frontends.
+- GitHub Actions CI for macOS arm64 tests/runtime tests and Linux build checks.
 
 ### Changed
 
