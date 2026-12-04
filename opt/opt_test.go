@@ -133,6 +133,138 @@ func TestFoldWordSemantics(t *testing.T) {
 	}
 }
 
+// TestMemoryForwardStoreToLoad checks forwarding of a same-width store into a
+// following load.
+func TestMemoryForwardStoreToLoad(t *testing.T) {
+	b := builder.NewBuilder("forward")
+	b.Block("start")
+	p := b.Tmp("p", ir.Kl)
+	b.Ins(ir.Oalloc8, ir.Kl, p, b.Con(16), ir.Undef, ir.Undef)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(7), p, ir.Undef)
+	v := b.Load(ir.Kw, p)
+	b.Ret(ir.Kw, v)
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.MemoryOpt(f)
+
+	loads, copies, forwarded := 0, 0, false
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			switch ins.Op {
+			case ir.Oload:
+				loads++
+			case ir.Ocopy:
+				copies++
+				if ins.Arg[0].Kind == ir.RCon && f.Constants[ins.Arg[0].Val].Val == 7 {
+					forwarded = true
+				}
+			}
+		}
+	}
+	_ = v
+	if loads != 0 || copies != 1 || !forwarded {
+		t.Fatalf("expected a single forwarded copy of 7, got %d loads, %d copies, forwarded=%v",
+			loads, copies, forwarded)
+	}
+}
+
+// TestMemoryDeadStore checks that an unobserved store overwritten by another
+// store to the same location is removed.
+func TestMemoryDeadStore(t *testing.T) {
+	b := builder.NewBuilder("dead_store")
+	b.Block("start")
+	p := b.Tmp("p", ir.Kl)
+	b.Ins(ir.Oalloc8, ir.Kl, p, b.Con(16), ir.Undef, ir.Undef)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(1), p, ir.Undef)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(2), p, ir.Undef)
+	b.Ret(ir.Kw, b.Con(0))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.MemoryOpt(f)
+
+	stores := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if isStoreTest(ins.Op) {
+				stores++
+			}
+		}
+	}
+	if stores != 1 {
+		t.Fatalf("expected one live store, got %d", stores)
+	}
+}
+
+// TestMemoryLoadPreventsDeadStore checks that a load observes a store before a
+// later overwrite.
+func TestMemoryLoadPreventsDeadStore(t *testing.T) {
+	b := builder.NewBuilder("observed_store")
+	b.Block("start")
+	p := b.Tmp("p", ir.Kl)
+	b.Ins(ir.Oalloc8, ir.Kl, p, b.Con(16), ir.Undef, ir.Undef)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(1), p, ir.Undef)
+	v := b.Load(ir.Kw, p)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(2), p, ir.Undef)
+	b.Ret(ir.Kw, v)
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.MemoryOpt(f)
+
+	stores := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if isStoreTest(ins.Op) {
+				stores++
+			}
+		}
+	}
+	if stores != 2 {
+		t.Fatalf("expected both stores to survive, got %d", stores)
+	}
+}
+
+func isStoreTest(op ir.Opcode) bool {
+	switch op {
+	case ir.Ostoreb, ir.Ostoreh, ir.Ostorew, ir.Ostorel, ir.Ostores, ir.Ostored:
+		return true
+	}
+	return false
+}
+
+// TestGVNFieldSensitiveStore checks that a store to one field of an allocation
+// does not invalidate a load from a disjoint field.
+func TestGVNFieldSensitiveStore(t *testing.T) {
+	b := builder.NewBuilder("field_alias")
+	b.Block("start")
+	p := b.Tmp("p", ir.Kl)
+	b.Ins(ir.Oalloc8, ir.Kl, p, b.Con(16), ir.Undef, ir.Undef)
+	q := b.Tmp("q", ir.Kl)
+	b.Ins(ir.Oadd, ir.Kl, q, p, b.Con(4), ir.Undef)
+	first := b.Load(ir.Kw, p)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(7), q, ir.Undef)
+	second := b.Load(ir.Kw, p)
+	b.Ret(ir.Kw, b.Add(ir.Kw, first, second))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("expected disjoint field store to preserve load CSE, got %d loads", loads)
+	}
+}
+
 // TestSCCPFoldsConstantChain checks constant propagation through arithmetic
 // and a return value.
 func TestSCCPFoldsConstantChain(t *testing.T) {

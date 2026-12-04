@@ -221,6 +221,7 @@ qbe-go [-o output.s] [-t target] <input.ssa>
 | `-o` | standard output | Write assembly to a file instead of stdout. |
 | `-t` | `arm64_apple` on macOS, otherwise `arm64` | Select the target backend. Supported values: `arm64`, `arm64_apple`. |
 | `-g` | off | Emit `.file`/`.loc` source line directives for DWARF line tables. |
+| `-dump-ir` | off | Dump IR after each pipeline stage to stderr. |
 | `-version` | off | Print the build version and exit. |
 | positional argument | required | Input `.ssa` file. |
 
@@ -279,6 +280,8 @@ The CLI runs the following pipeline for every function:
                     │
                 opt.GVN    (pure expressions + available loads)
                     │
+             opt.MemoryOpt (store forwarding + DSE)
+                    │
                 opt.DCE
                     │
               opt.CopyProp     (before phi elimination)
@@ -310,6 +313,7 @@ there is only one implementation of the pass order and lowering contract.
 | `target.Simplify` | Target-specific peepholes, including `madd`/`msub` fusion, integer identities, and folding `add base, constant` into a single load/store offset. |
 | `opt.SCCP` | Sparse constant propagation, constant branch folding, and unreachable-block removal. |
 | `opt.GVN` | Scoped value numbering over the dominator tree for pure expressions, plus available-load dataflow across CFG joins using conservative alias roots. |
+| `opt.MemoryOpt` | Block-local store-to-load forwarding and dead-store elimination. |
 | `opt.DCE` | Iterative dead-code elimination for pure, unused results. |
 | `opt.CopyProp` | Collapses single-definition copy chains and redundant phis. It runs before `PhiElim`. |
 | `opt.PhiElim` | Replaces phi nodes with parallel copies on CFG edges, creating critical-edge blocks when necessary. |
@@ -545,6 +549,13 @@ This emits `.file`/`.loc` directives and lets the platform assembler produce a
 DWARF line table. The line table maps original `.ssa` instructions to generated
 instructions; instructions introduced by lowering have no source line.
 
+For pipeline debugging, use `-dump-ir` to print the QBE-like IR after every
+stage to stderr:
+
+```sh
+./qbe-go -dump-ir -o out.s input.ssa 2> pipeline.ir
+```
+
 ### ABI conformance tests
 
 In addition to the upstream ABI corpus, `test/abi/` contains generated calls
@@ -620,6 +631,7 @@ The default pipeline is designed around correctness first, then code size.
 |---|---|---|
 | `target.Simplify` | Yes | ARM64 peepholes, including `madd`/`msub` fusion and address folding. |
 | `opt.GVN` | Yes | Value numbering over the dominator tree for pure expressions, plus cross-block available-load CSE with conservative alias roots. |
+| `opt.MemoryOpt` | Yes | Block-local store-to-load forwarding and dead-store elimination. |
 | `opt.DCE` | Yes | Remove pure instructions whose results are unused. |
 | `opt.CopyProp` | Yes | Collapse single-definition copy chains and redundant phis. Must run before `PhiElim`. |
 | `opt.PhiElim` | Yes | Replaces phis with parallel copies on CFG edges, including critical-edge splitting. Self-assignments are dropped. |
@@ -825,9 +837,9 @@ below are from an Apple M1 development machine running Go 1.27.4.
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
 | `BenchmarkParseMandel` | ≈ 65.7 µs/op | 45.8 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 315 µs/op | 246 KB/op | 2,595 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 389 µs/op | 332 KB/op | 2,332 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 63.0 µs/op | 65.4 KB/op | 505 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 320 µs/op | 264 KB/op | 2,611 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 390 µs/op | 333 KB/op | 2,333 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 64.7 µs/op | 74.1 KB/op | 511 allocs/op |
 
 The benchmark workloads cover:
 
@@ -840,7 +852,7 @@ The benchmark workloads cover:
 The benchmark pipeline matches the CLI exactly:
 
 ```text
-Prepare -> Simplify -> SCCP -> GVN -> DCE -> CopyProp -> PhiElim
+Prepare -> Simplify -> SCCP -> GVN -> MemoryOpt -> DCE -> CopyProp -> PhiElim
         -> Spill -> ABI0 -> RegAlloc -> Emit
 ```
 
@@ -928,8 +940,9 @@ users can replace any stage while keeping the rest of the pipeline intact.
   validated end-to-end. `-t arm64` emits non-Apple assembly conventions but is
   not covered by the macOS harness.
 - **No AMD64 backend.** `arch/amd64` is a placeholder.
-- **Conservative alias roots.** GVN tracks allocation, symbol, frame, and stack
-  roots, but does not yet have field-sensitive points-to analysis.
+- **Conservative alias roots.** GVN is offset- and width-sensitive within a
+  root, but does not yet have full points-to analysis. Store forwarding and DSE
+  are block-local.
 - **SCCP is conservative.** It folds constants, copies, and constant branches;
   more aggressive conditional propagation remains future work.
 - **Not all of QBE is implemented.** The supported subset is defined by the
@@ -941,7 +954,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
 ### Possible next steps
 
 - A validated non-Apple ARM64 target with ELF conventions and Linux tests.
-- Field-sensitive points-to analysis and stronger memory optimization.
+- Full points-to analysis and cross-block store forwarding/dead-store
+  elimination.
 - More aggressive conditional constant propagation and loop optimizations.
 - Further register-allocation and copy-coalescing tuning.
 - An AMD64 backend implementing `arch.Target`.

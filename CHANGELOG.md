@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Block-local store-to-load forwarding and dead-store elimination.
+- Offset- and width-sensitive alias invalidation for memory GVN.
+- `-dump-ir` tooling with QBE-like IR output after every pipeline stage.
+
 ## [v0.4.0] - 2026-12-04
 
 ### Added

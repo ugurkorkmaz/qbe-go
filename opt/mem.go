@@ -124,9 +124,52 @@ func (a *memoryAlias) loadKey(ins *ir.Instruction) (memKey, bool) {
 	}, true
 }
 
-func (a *memoryAlias) storeRoot(ins *ir.Instruction) (string, bool) {
-	root, _, ok := a.locate(ins.Arg[1])
-	return root, ok
+func (a *memoryAlias) storeLoc(ins *ir.Instruction) (string, int64, int, bool) {
+	root, off, ok := a.locate(ins.Arg[1])
+	if !ok {
+		return "", 0, 0, false
+	}
+	return root, off + int64(ins.Off), storeWidth(ins.Op), true
+}
+
+func storeWidth(op ir.Opcode) int {
+	switch op {
+	case ir.Ostoreb:
+		return 1
+	case ir.Ostoreh:
+		return 2
+	case ir.Ostorew, ir.Ostores:
+		return 4
+	case ir.Ostorel, ir.Ostored:
+		return 8
+	}
+	return 0
+}
+
+func loadWidth(op ir.Opcode, cls ir.Class) int {
+	switch op {
+	case ir.Oloadsb, ir.Oloadub:
+		return 1
+	case ir.Oloadsh, ir.Oloaduh:
+		return 2
+	case ir.Oloadsw, ir.Oloaduw:
+		return 4
+	case ir.Oload:
+		if cls == ir.Kw || cls == ir.Ks {
+			return 4
+		}
+		if cls == ir.Kl || cls == ir.Kd {
+			return 8
+		}
+	}
+	return 0
+}
+
+func rangesOverlap(aOff int64, aWidth int, bOff int64, bWidth int) bool {
+	if aWidth <= 0 || bWidth <= 0 {
+		return true
+	}
+	return aOff < bOff+int64(bWidth) && bOff < aOff+int64(aWidth)
 }
 
 func cloneMem(src map[memKey]ir.Ref) map[memKey]ir.Ref {
@@ -203,8 +246,8 @@ func (a *memoryAlias) simulateMemory(b *ir.Block, entry map[memKey]ir.Ref) map[m
 			clobberAll(mem)
 		}
 		if isStore(ins.Op) {
-			if root, ok := a.storeRoot(ins); ok {
-				clobberRoot(mem, root)
+			if root, off, width, ok := a.storeLoc(ins); ok {
+				clobberStore(mem, root, off, width)
 			} else {
 				clobberAll(mem)
 			}
@@ -226,9 +269,16 @@ func clobberAll(mem map[memKey]ir.Ref) {
 	}
 }
 
-func clobberRoot(mem map[memKey]ir.Ref, root string) {
+func clobberStore(mem map[memKey]ir.Ref, root string, off int64, width int) {
 	for key := range mem {
-		if key.root == root || !key.exact {
+		if !key.exact {
+			delete(mem, key)
+			continue
+		}
+		if key.root != root {
+			continue
+		}
+		if rangesOverlap(key.off, loadWidth(key.op, key.cls), off, width) {
 			delete(mem, key)
 		}
 	}
