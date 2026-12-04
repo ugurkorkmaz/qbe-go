@@ -3,6 +3,7 @@ package opt
 import (
 	"fmt"
 
+	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -30,15 +31,17 @@ func GVN(f *ir.Function) {
 		replacements[i] = ir.Ref{Kind: ir.RTmp, Val: uint32(i)}
 	}
 	alias := newMemoryAlias(f)
+	memoryIn := make(map[*ir.Block]map[memKey]ir.Ref)
+	if analysis.IsSSA(f) {
+		memoryIn = alias.memoryIn(f)
+	}
 
-	// We process blocks in Dominator Tree order (DFS).
+	// We process blocks in Dominator Tree order (DFS). Pure expressions keep
+	// dominator scoping; memory facts are computed by available-load dataflow
+	// for SSA input. Non-SSA input falls back to block-local memory CSE.
 	var walk func(b *ir.Block)
 	walk = func(b *ir.Block) {
-		// Memory value numbering is intentionally block-local. Propagating
-		// load facts across the dominator tree is unsound around stores on
-		// non-dominating paths that later converge. Cross-block memory GVN
-		// needs a proper dataflow/memory-SSA analysis.
-		mem := make(map[memKey]ir.Ref)
+		mem := cloneMem(memoryIn[b])
 
 		// Track entries added in this scope to revert later
 		var scopeKeys []string

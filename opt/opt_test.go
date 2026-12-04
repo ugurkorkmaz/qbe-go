@@ -152,6 +152,33 @@ func TestSCCPFoldsConstantChain(t *testing.T) {
 	}
 }
 
+// TestSCCPFoldsConstantBranch checks branch folding and unreachable-block
+// removal.
+func TestSCCPFoldsConstantBranch(t *testing.T) {
+	b := builder.NewBuilder("sccp_branch")
+	start := b.Block("start")
+	then := b.Block("then")
+	els := b.Block("else")
+
+	b.SetBlock(start)
+	b.Jnz(b.Con(1), then, els)
+	b.SetBlock(then)
+	b.Ret(ir.Kw, b.Con(7))
+	b.SetBlock(els)
+	b.Ret(ir.Kw, b.Con(9))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.SCCP(f)
+
+	if len(f.Blocks) != 2 {
+		t.Fatalf("expected the unreachable branch block to be removed, got %d blocks", len(f.Blocks))
+	}
+	if f.Start.Jmp.Type != ir.Jjmp || f.Start.S1 != then || f.Start.S2 != nil {
+		t.Fatalf("expected constant branch to fold to @then, got %+v", f.Start.Jmp)
+	}
+}
+
 // TestGVNEmptyFunction checks that GVN tolerates a function with no blocks.
 func TestGVNEmptyFunction(t *testing.T) {
 	opt.GVN(&ir.Function{})
@@ -268,6 +295,48 @@ func TestGVNStoreSameAllocInvalidates(t *testing.T) {
 	}
 	if loads != 2 {
 		t.Fatalf("expected both loads to survive after same-allocation store, got %d", loads)
+	}
+}
+
+// TestGVNCrossBlockStableLoad checks available-load dataflow across a branch
+// when no path stores to the loaded location.
+func TestGVNCrossBlockStableLoad(t *testing.T) {
+	b := builder.NewBuilder("gvn_cross_block")
+	start := b.Block("start")
+	then := b.Block("then")
+	els := b.Block("else")
+	merge := b.Block("merge")
+
+	b.SetBlock(start)
+	cond := b.Param(ir.Kw, "cond")
+	p := b.Param(ir.Kl, "p")
+	_ = b.Load(ir.Kw, p)
+	b.Jnz(cond, then, els)
+
+	b.SetBlock(then)
+	b.Jmp(merge)
+
+	b.SetBlock(els)
+	b.Jmp(merge)
+
+	b.SetBlock(merge)
+	second := b.Load(ir.Kw, p)
+	b.Ret(ir.Kw, second)
+
+	f := b.Build()
+	analysis.Prepare(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("expected cross-block load CSE, got %d loads", loads)
 	}
 }
 
