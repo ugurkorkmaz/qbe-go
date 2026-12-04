@@ -28,7 +28,7 @@ func Compile(source []byte) (ssa []byte, err error)
 The harness parses the returned SSA with the normal QBE-Go parser and runs:
 
 ```text
-Prepare -> Simplify -> GVN -> DCE -> CopyProp -> PhiElim
+Prepare -> Simplify -> SCCP -> GVN -> DCE -> CopyProp -> PhiElim
         -> Spill -> ABI0 -> RegAlloc -> Emit
 ```
 

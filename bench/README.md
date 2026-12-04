@@ -9,10 +9,10 @@ go test ./bench -bench . -benchmem
 Representative results on an Apple M1 (darwin/arm64), Go 1.27:
 
 ```text
-BenchmarkParseMandel-8       65571 ns/op   45616 B/op    151 allocs/op
-BenchmarkCompileMandel-8    246587 ns/op  181101 B/op   2064 allocs/op
-BenchmarkCompileSpill1-8    342888 ns/op  301987 B/op   2057 allocs/op
-BenchmarkCompileGVNLoop-8     46117 ns/op   41876 B/op    347 allocs/op
+BenchmarkParseMandel-8       65774 ns/op   45776 B/op    151 allocs/op
+BenchmarkCompileMandel-8    303111 ns/op  237978 B/op   2422 allocs/op
+BenchmarkCompileSpill1-8    382567 ns/op  326294 B/op   2191 allocs/op
+BenchmarkCompileGVNLoop-8     59652 ns/op   62647 B/op    449 allocs/op
 ```
 
 Runtime behavior is covered by the opt-in harness in `../test`:
@@ -32,7 +32,7 @@ The benchmark workloads used during optimization were:
 The optimization pass currently enabled in the CLI pipeline is:
 
 ```text
-Prepare -> Simplify -> GVN -> DCE -> CopyProp -> PhiElim
+Prepare -> Simplify -> SCCP -> GVN -> DCE -> CopyProp -> PhiElim
         -> Spill -> ABI0 -> RegAlloc -> Emit
 ```
 
