@@ -1,6 +1,7 @@
 # QBE-Go
 
 [![CI](https://github.com/ugurkorkmaz/qbe-go/actions/workflows/ci.yml/badge.svg)](https://github.com/ugurkorkmaz/qbe-go/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ugurkorkmaz/qbe-go?sort=semver)](https://github.com/ugurkorkmaz/qbe-go/releases/latest)
 
 **A pure-Go implementation of the QBE compiler backend, focused on Apple Silicon.**
 
@@ -13,10 +14,12 @@ The project is intentionally small enough to read end-to-end and hackable
 enough to use as a compiler-backend playground. The primary supported target is
 **`darwin/arm64` with the `arm64_apple` ABI**.
 
-> **Project status:** active prototype. The supported ARM64 Apple pipeline is
-> functional and passes the included upstream QBE corpus: **58 compile/assemble
-> tests** and **57 opt-in runtime tests**. Non-Apple targets are experimental,
-> and non-ARM64 targets are not implemented.
+> **Project status:** active prototype, latest release **v0.5.0**. The supported
+> ARM64 Apple pipeline passes the included upstream QBE corpus: **58
+> compile/assemble tests** and **57 opt-in runtime tests**, plus semantic,
+> differential, ABI, regalloc, frontend, and fuzz suites. Representative object
+> sizes now track C QBE closely. Non-Apple targets are experimental, and
+> non-ARM64 targets are not implemented.
 
 ---
 
@@ -70,6 +73,7 @@ approachable:
 
 | | |
 |---|---|
+| **Latest release** | v0.5.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Input** | QBE `.ssa` text or the Go builder API |
@@ -687,8 +691,7 @@ assumptions.
 
 ### Representative code-size wins
 
-During the recent optimization pass, emitted assembly sizes changed as follows
-on the test workloads:
+As of v0.5.0, emitted assembly sizes on the test workloads compare as follows:
 
 | Workload | Before | After |
 |---|---:|---:|
@@ -835,7 +838,8 @@ The CI workflow uploads `coverage.out` as an artifact.
 
 ### Releases
 
-Tagging a commit with `v*` triggers `.github/workflows/release.yml`. The
+The current release is **v0.5.0**. Tagging a commit with `v*` triggers
+`.github/workflows/release.yml`. The
 workflow builds a versioned `darwin/arm64` archive, generates `SHA256SUMS`, and
 publishes both assets to the GitHub release. Release builds inject the tag into
 `qbe-go -version` with linker flags.
@@ -903,22 +907,27 @@ Prepare -> Simplify -> SCCP -> GVN -> MemoryOpt -> DCE -> CopyProp -> PhiElim
 
 The backend currently favors compact, predictable code:
 
-- **Caller-saved first.** Values that do not cross calls prefer caller-saved
-  registers, avoiding unnecessary `x19`–`x28` and `d8`–`d15` save/restore
-  traffic.
+- **Global register allocation.** Interference graph coloring with copy
+  coalescing, global liveness, and precolored ABI registers.
+- **Call-live callee-saved allocation.** Values crossing calls stay in
+  callee-saved registers when they fit instead of being spilled unconditionally.
 - **Loop-aware spilling.** Spill costs include loop depth and use/def
   information; the safe limits are 22 GPRs / 28 FPRs.
-- **Available-load memory GVN.** Stable loads are carried across CFG joins
-  only when the same result is available from every predecessor.
-- **Address folding.** `add base, constant` feeding a single load/store becomes
-  an offset addressing mode.
-- **Instruction fusion.** ARM64 `madd`/`msub` patterns replace separate
+- **Stack-slot promotion.** Non-escaping scalar and field allocations become
+  SSA values; store-only allocations are removed.
+- **Alias-aware memory optimization.** Parameter roots, local-allocation
+  escape analysis, offset-sensitive invalidation, and constant-byte folding.
+- **Blit lowering.** Small non-overlapping blits become load/store pairs before
+  GVN and memory folding.
+- **Address folding and instruction fusion.** `add base, constant` becomes an
+  addressing mode, and ARM64 `madd`/`msub` patterns replace separate
   multiply/add sequences where legal.
-- **Copy cleanup.** Single-definition copy chains and redundant phis are
-  removed before phi elimination.
+- **Branch cleanup.** Fallthrough branches are elided and fused conditional
+  branches use inverted conditions where appropriate.
 
-Compile time remains lightweight: `50x mandel` takes roughly 0.30 seconds on
-the M1 development machine, including verification and optimization.
+Compile time remains lightweight: `BenchmarkCompileMandel` is approximately
+294 µs/op on the M1 development machine, including verification and
+optimization.
 
 ---
 
@@ -1063,6 +1072,12 @@ go test ./bench -bench . -benchmem -count=3
 QBE-Go is not a drop-in replacement for every QBE feature. It is a focused,
 independently implemented backend that follows QBE's IR design and validates
 itself against a substantial portion of the upstream test corpus.
+
+On the representative `arm64_apple` workloads, object `__TEXT` sizes now match
+or beat C QBE for several tests, including `mandel` (352 B both), `ldbits`
+(84 B both), `collatz` (216 B vs 236 B), and `load2` (80 B vs 188 B). The
+largest remaining gaps are variadic-heavy and control-flow-heavy programs; for
+example `vararg2` is 2684 B vs 2596 B, and `queen` is 936 B vs 876 B.
 
 ---
 
