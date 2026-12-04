@@ -18,6 +18,10 @@ import (
 // blocks, then removes the block-local entries again. This prevents values
 // from sibling branches from being considered available.
 func GVN(f *ir.Function) {
+	if f.Start == nil {
+		return
+	}
+
 	// Map from value expression to its canonical temporary
 	valueTable := make(map[string]ir.Ref)
 	// Map from temporary to its canonical replacement

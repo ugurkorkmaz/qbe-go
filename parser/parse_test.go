@@ -6,6 +6,14 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/parser"
 )
 
+func TestParseRejectsEmptyFunction(t *testing.T) {
+	p := parser.NewParser("function w $empty() {}")
+	p.Parse()
+	if p.Err() == nil {
+		t.Fatal("expected an error for a function without blocks")
+	}
+}
+
 // TestParseSimple parses one arithmetic function and checks the basic
 // function/block structure.
 func TestParseSimple(t *testing.T) {

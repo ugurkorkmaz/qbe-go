@@ -109,6 +109,11 @@ func TestDCEKeepsCrossBlockDefinitions(t *testing.T) {
 
 // TestGVNRemovesRedundantExpression checks that two identical arithmetic
 // expressions are reduced to one.
+// TestGVNEmptyFunction checks that GVN tolerates a function with no blocks.
+func TestGVNEmptyFunction(t *testing.T) {
+	opt.GVN(&ir.Function{})
+}
+
 func TestGVNRemovesRedundantExpression(t *testing.T) {
 	b := builder.NewBuilder("gvn")
 	b.Block("start")

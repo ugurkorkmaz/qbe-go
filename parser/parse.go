@@ -261,6 +261,10 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 	}
 	p.expect(TokRBrace)
 
+	if len(p.builder.Func.Blocks) == 0 {
+		p.failf("function %s has no blocks", nameTok.Val)
+	}
+
 	f := p.builder.Build()
 	f.Exported = exported
 	f.RetCls = retCls
