@@ -12,19 +12,28 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-func compile(t *testing.T, f *ir.Function) string {
+func compileWithGlobals(t *testing.T, f *ir.Function, tgt *arm64.ARM64Target, globals []string) string {
 	t.Helper()
-	tgt := &arm64.ARM64Target{Apple: false}
 	var buf bytes.Buffer
 	tgt.Out = &buf
 	analysis.SSA(f)
 	codegen.Spill(f, tgt)
 	tgt.ABI0(f)
 	codegen.NewRegAllocator(f, tgt).Allocate()
-	if err := tgt.Emit(f, nil); err != nil {
+	if err := tgt.Emit(f, globals); err != nil {
 		t.Fatalf("emit error: %v", err)
 	}
 	return buf.String()
+}
+
+func compileWith(t *testing.T, f *ir.Function, tgt *arm64.ARM64Target) string {
+	t.Helper()
+	return compileWithGlobals(t, f, tgt, nil)
+}
+
+func compile(t *testing.T, f *ir.Function) string {
+	t.Helper()
+	return compileWith(t, f, &arm64.ARM64Target{Apple: false})
 }
 
 func assertContains(t *testing.T, asm, want string) {
@@ -174,7 +183,7 @@ func TestSDiv(t *testing.T) {
 	a := bld.Param(ir.Kw, "a")
 	p2 := bld.Param(ir.Kw, "b")
 	to := bld.Tmp("", ir.Kw)
-	bld.Ins(ir.Odiv, ir.Kw, to, a, p2)
+	bld.Ins(ir.Odiv, ir.Kw, to, a, p2, ir.Undef)
 	bld.Ret(ir.Kw, to)
 	asm := compile(t, bld.Build())
 	assertContains(t, asm, "sdiv ")
@@ -214,4 +223,109 @@ func TestSignedDiv(t *testing.T) {
 	b.Ret(ir.Kw, r)
 	asm := compile(t, b.Build())
 	assertContains(t, asm, "cset")
+}
+
+func TestBranchFusionSingleUse(t *testing.T) {
+	b := builder.NewBuilder("fuse")
+	start := b.Block("start")
+	then := b.Block("then")
+	els := b.Block("else")
+	b.SetBlock(start)
+	p := b.Param(ir.Kw, "a")
+	c := b.Compare(ir.Ocsgtw, ir.Kw, p, ir.NewInt(0))
+	b.Jnz(c, then, els)
+	b.SetBlock(then)
+	b.Ret(ir.Kw, ir.NewInt(1))
+	b.SetBlock(els)
+	b.Ret(ir.Kw, ir.NewInt(0))
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "b.gt ")
+	assertNotContains(t, asm, "cset ")
+}
+
+// A comparison result used by both the branch and another instruction must
+// be materialized, otherwise the second use reads garbage.
+func TestBranchFusionMultiUse(t *testing.T) {
+	b := builder.NewBuilder("reuse_cmp")
+	start := b.Block("start")
+	then := b.Block("then")
+	els := b.Block("else")
+	b.SetBlock(start)
+	p := b.Param(ir.Kw, "a")
+	c := b.Compare(ir.Ocsgtw, ir.Kw, p, ir.NewInt(0))
+	b.Jnz(c, then, els)
+	b.SetBlock(then)
+	b.Ret(ir.Kw, c)
+	b.SetBlock(els)
+	b.Ret(ir.Kw, ir.NewInt(0))
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "cset ")
+}
+
+// Delaying a compare past other instructions can clobber its source
+// registers. Fusion is therefore restricted to the final instruction.
+func TestBranchFusionNotAtBlockEnd(t *testing.T) {
+	b := builder.NewBuilder("late_cmp")
+	start := b.Block("start")
+	then := b.Block("then")
+	els := b.Block("else")
+	b.SetBlock(start)
+	p := b.Param(ir.Kw, "a")
+	q := b.Param(ir.Kw, "b")
+	c := b.Compare(ir.Ocsgtw, ir.Kw, p, q)
+	_ = b.Add(ir.Kw, p, q)
+	b.Jnz(c, then, els)
+	b.SetBlock(then)
+	b.Ret(ir.Kw, ir.NewInt(1))
+	b.SetBlock(els)
+	b.Ret(ir.Kw, ir.NewInt(0))
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "cset ")
+}
+
+func TestAppleSymbolPrefix(t *testing.T) {
+	b := builder.NewBuilder("sym")
+	b.Block("start")
+	p := b.Copy(ir.Kl, ir.Ref{Kind: ir.RSym, Val: 0})
+	b.Ret(ir.Kl, p)
+	f := b.Build()
+	f.Exported = true
+
+	asm := compileWithGlobals(t, f, &arm64.ARM64Target{Apple: true}, []string{"msg"})
+	assertContains(t, asm, ".globl _sym")
+	assertContains(t, asm, "adrp x")
+	assertContains(t, asm, "_msg@PAGE")
+	assertContains(t, asm, "_msg@PAGEOFF")
+}
+
+func TestFloatAddUsesFadd(t *testing.T) {
+	b := builder.NewBuilder("fadd")
+	b.Block("start")
+	a := b.Param(ir.Kd, "a")
+	c := b.Param(ir.Kd, "b")
+	b.Ret(ir.Kd, b.Add(ir.Kd, a, c))
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "fadd ")
+}
+
+func TestStackParameters(t *testing.T) {
+	b := builder.NewBuilder("many")
+	b.Block("start")
+	var ps []ir.Ref
+	for i := 0; i < 9; i++ {
+		ps = append(ps, b.Param(ir.Kw, "p"))
+	}
+	res := ps[0]
+	for _, p := range ps[1:] {
+		res = b.Add(ir.Kw, res, p)
+	}
+	b.Ret(ir.Kw, res)
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "ldr w")
+	assertContains(t, asm, "[x29, #")
 }

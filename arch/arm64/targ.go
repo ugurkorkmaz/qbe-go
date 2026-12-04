@@ -99,6 +99,7 @@ type ARM64Target struct {
 	CurrentGlobals []string
 	Out            io.Writer
 	PendingCmp     *ir.Instruction // For branch fusion
+	err            error
 }
 
 func (t *ARM64Target) w() io.Writer {

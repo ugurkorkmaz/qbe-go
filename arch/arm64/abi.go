@@ -173,6 +173,36 @@ func (t *ARM64Target) argclass(ins []ir.Instruction, carg []arm64Class, f *ir.Fu
 	return 8 - ngp, 8 - nfp, 0
 }
 
+// markFusion records which comparisons can be emitted as flag-setting
+// compares right before a conditional branch. This must happen before
+// register allocation, while the original temporary IDs and use counts are
+// still available.
+func (t *ARM64Target) markFusion(f *ir.Function) {
+	for _, b := range f.Blocks {
+		for i := range b.Ins {
+			ins := &b.Ins[i]
+			ins.FuseCmp = false
+			if !isComparison(ins.Op) || !ins.To.IsTmp() {
+				continue
+			}
+			if b.Jmp.Type != ir.Jjnz || b.Jmp.Arg != ins.To {
+				continue
+			}
+			if i != len(b.Ins)-1 {
+				continue
+			}
+			if int(ins.To.Val) >= len(f.Temps) {
+				continue
+			}
+			tmp := f.Temps[ins.To.Val]
+			if tmp.NUse != 1 || tmp.Slot != -1 {
+				continue
+			}
+			ins.FuseCmp = true
+		}
+	}
+}
+
 // ABI0 performs the ABI-specific lowering pass for ARM64 (Apple Silicon / AAPCS64).
 // This pass transforms high-level Ocall, Opar, Oret instructions into low-level
 // register moves and stack operations compliant with the platform ABI.
@@ -186,6 +216,7 @@ func (t *ARM64Target) argclass(ins []ir.Instruction, carg []arm64Class, f *ir.Fu
 //
 // The pass operates in-place on the IR blocks.
 func (t *ARM64Target) ABI0(f *ir.Function) {
+	t.markFusion(f)
 	for _, b := range f.Blocks {
 		// 1. Lower Returns (at the end of the block in original order)
 		t.selret(b, f)
@@ -217,7 +248,7 @@ func (t *ARM64Target) ABI0(f *ir.Function) {
 				continue
 			}
 			if ins.Op == ir.Ocall {
-				// Find args before this Ocall. 
+				// Find args before this Ocall.
 				// We look back but stop if we hit another Ocall or a block start.
 				args := []ir.Instruction{}
 				for j := i - 1; j >= 0; j-- {
@@ -244,25 +275,49 @@ func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) {
 	var newIns []ir.Instruction
 	gp := paramGPR
 	fp := paramFPR
+	stkOff := 0
 
 	for i := 0; i < len(b.Ins); i++ {
 		ins := b.Ins[i]
 		if ins.Op == ir.Opar {
 			var reg int
+			useReg := false
 			if ins.Cls.IsFloat() {
-				reg = fp[0]
-				fp = fp[1:]
-			} else {
+				if len(fp) > 0 {
+					reg = fp[0]
+					fp = fp[1:]
+					useReg = true
+				}
+			} else if len(gp) > 0 {
 				reg = gp[0]
 				gp = gp[1:]
+				useReg = true
 			}
-			newIns = append(newIns, ir.Instruction{
-				Op: ir.Ocopy, Cls: ins.Cls, To: ins.To,
-				Arg: [3]ir.Ref{ir.PhysicalReg(reg), ir.Undef, ir.Undef},
-			})
+
+			if useReg {
+				newIns = append(newIns, ir.Instruction{
+					Op: ir.Ocopy, Cls: ins.Cls, To: ins.To,
+					Arg: [3]ir.Ref{ir.PhysicalReg(reg), ir.Undef, ir.Undef},
+				})
+			} else {
+				// Stack parameters arrive in eight-byte slots starting at
+				// the caller's incoming SP. emitMem resolves RArg relative
+				// to x29 once the final prologue size is known.
+				newIns = append(newIns, ir.Instruction{
+					Op: ir.Oload, Cls: ins.Cls, To: ins.To,
+					Arg: [3]ir.Ref{{Kind: ir.RArg, Val: uint32(stkOff)}, ir.Undef, ir.Undef},
+				})
+				stkOff += 8
+			}
 		} else if ins.Op == ir.Oparc {
 			var cr arm64Class
 			ty := &f.Types[ins.Arg[0].Val]
+			if len(gp) == 0 && len(fp) == 0 {
+				// Aggregate stack parameters are not supported yet; keep
+				// the IR valid instead of panicking on register exhaustion.
+				newIns = append(newIns, ins)
+				continue
+			}
 			t.typclass(&cr, ty, &gp, &fp, f)
 			newIns = append(newIns, ir.Instruction{
 				Op: ir.Ocopy, Cls: ir.Kl, To: ins.To,
@@ -308,8 +363,11 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 			}
 		}
 		if (cargs[i].class & Cstk) != 0 {
-			stk = (stk + uint32(cargs[i].align) - 1) &^ (uint32(cargs[i].align) - 1)
-			stk += uint32(cargs[i].size)
+			// The ARM64 ABI uses eight-byte stack argument slots.
+			cargs[i].size = 8
+			cargs[i].align = 8
+			stk = (stk + 7) &^ 7
+			stk += 8
 		}
 	}
 	stk = (stk + 15) &^ 15 // 16-byte alignment
@@ -324,24 +382,30 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 
 	// 3. Emit register copies and stack stores
 	off := uint32(0)
-	gp = paramGPR
-	fp = paramFPR
 	for i := range args {
 		c := &cargs[i]
 		if (c.class & Cstk) != 0 {
-			off = (off + uint32(c.align) - 1) &^ (uint32(c.align) - 1)
-			// Store arg to [sp, off]
-			// Minimal implementation: Ostore
+			off = (off + 7) &^ 7
 			addr := f.NewTmp("abis", ir.Kl)
 			*ni = append(*ni, ir.Instruction{
 				Op: ir.Oadd, Cls: ir.Kl, To: addr,
 				Arg: [3]ir.Ref{ir.PhysicalReg(31 /* SP */), ir.NewInt(int32(off)), ir.Undef},
 			})
+
+			storeOp := ir.Ostorel
+			switch args[i].Cls {
+			case ir.Kw:
+				storeOp = ir.Ostorew
+			case ir.Ks:
+				storeOp = ir.Ostores
+			case ir.Kd:
+				storeOp = ir.Ostored
+			}
 			*ni = append(*ni, ir.Instruction{
-				Op: ir.Ostorel, Cls: ir.Kl,
+				Op: storeOp, Cls: args[i].Cls,
 				Arg: [3]ir.Ref{args[i].Arg[0], addr, ir.Undef},
 			})
-			off += uint32(c.size)
+			off += 8
 		} else {
 			// Register pass
 			for j := uint8(0); j < c.nreg; j++ {

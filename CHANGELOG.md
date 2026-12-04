@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Recompute liveness after SSA renaming so DCE cannot delete cross-block
+  definitions.
+- Keep loop-carried values in a stable register across definitions.
+- Emit branch fusion only for single-use comparisons and only at block end.
+- Correct float register formatting, float constants, `fneg`, `fadd`/`fsub`/
+  `fmul`/`fdiv`, float loads/stores, and FPR callee-save handling.
+- Add missing load/store, extension, bitwise, shift, remainder, and
+  float/integer conversion opcodes.
+- Apply the Apple `_` symbol prefix consistently to references, data, and
+  calls; use `@PAGE`/`@PAGEOFF` address syntax on Apple.
+- Support more than eight parameters, stack arguments, and scalar ABI calls.
+- Rewrite spilling with unique frame slots, correct negative offsets, jump
+  argument reloads, caller-saved call-clobber handling, and boundary pressure.
+- Parse data definitions, phis, fallthrough blocks, float literals, stores,
+  typed calls, multiple load/store spellings, and constant-size `alloc`.
+- Make parser errors recoverable and fail unsupported opcodes explicitly
+  instead of emitting silently wrong assembly.
+- Separate `undef` from constant zero.
+- Fix parallel-copy ordering in phi elimination.
+- Add original QBE test fixtures with safe compile/assemble tests and opt-in
+  resource-limited runtime tests.
+
 ## [v0.1.0] - 2026-02-07
 
 ### Added

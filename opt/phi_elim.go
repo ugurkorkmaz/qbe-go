@@ -15,7 +15,7 @@ func PhiElim(f *ir.Function) {
 		arg ir.Ref
 		cls ir.Class
 	}
-	
+
 	// Map: (Predecessor Block) -> (Successor Block) -> []phiCopy
 	edgeCopies := make(map[*ir.Block]map[*ir.Block][]phiCopy)
 
@@ -40,25 +40,26 @@ func PhiElim(f *ir.Function) {
 
 	for pred, succs := range edgeCopies {
 		for succ, copies := range succs {
-			// To implement parallel copy semantics safely:
-			// 1. Copy all Phi arguments to fresh temporaries.
-			// 2. Copy those temporaries to the final Phi 'to' destinations.
+			// Parallel copy semantics: every source must be read before
+			// any destination is overwritten. Otherwise a swap like
+			// (a,b) = (b,a) loses one of the values.
 			var copyIns []ir.Instruction
-			for _, cp := range copies {
-				tmp := f.NewTmp("phi", cp.cls)
-				// tmp = copy arg
+			tmps := make([]ir.Ref, len(copies))
+			for i, cp := range copies {
+				tmps[i] = f.NewTmp("phi", cp.cls)
 				copyIns = append(copyIns, ir.Instruction{
 					Op:  ir.Ocopy,
 					Cls: cp.cls,
-					To:  tmp,
+					To:  tmps[i],
 					Arg: [3]ir.Ref{cp.arg, ir.Undef, ir.Undef},
 				})
-				// to = copy tmp
+			}
+			for i, cp := range copies {
 				copyIns = append(copyIns, ir.Instruction{
 					Op:  ir.Ocopy,
 					Cls: cp.cls,
 					To:  cp.to,
-					Arg: [3]ir.Ref{tmp, ir.Undef, ir.Undef},
+					Arg: [3]ir.Ref{tmps[i], ir.Undef, ir.Undef},
 				})
 			}
 
@@ -84,7 +85,7 @@ func PhiElim(f *ir.Function) {
 					} else if pred.S2 == succ {
 						pred.S2 = split
 					}
-					
+
 					f.Blocks = append(f.Blocks, split)
 					splitCache[key] = split
 				}

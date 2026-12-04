@@ -31,11 +31,17 @@ type Function struct {
 	NCon uint32
 	NBlk uint32 // Number of blocks, used for allocating arrays (Dom, etc.)
 
-	RetTy int // Index in types if aggregate, -1 otherwise
-	Types []Type
+	RetTy   int // Index in types if aggregate, -1 otherwise
+	RetCls  Class
+	RetVoid bool
+	Types   []Type
 
 	// Physical callee-saved registers actually used; populated by the RA.
 	CalleeSaved []int
+
+	// FrameSize is the number of bytes needed below x29 for alloc
+	// instructions. Spill slots are accounted for separately.
+	FrameSize int
 }
 
 // Temporary represents metadata for a temporary variable

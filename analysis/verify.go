@@ -24,7 +24,9 @@ func VerifySSA(f *ir.Function) error {
 	}
 
 	for t, count := range defs {
-		if t < 64 { continue } // Skip physical registers
+		if t < 64 {
+			continue
+		} // Skip physical registers
 		if count > 1 {
 			return fmt.Errorf("temporary %%%d defined %d times (SSA requires exactly one definition)", t, count)
 		}

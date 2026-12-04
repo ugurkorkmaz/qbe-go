@@ -3,6 +3,7 @@ package opt_test
 import (
 	"testing"
 
+	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/builder"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/opt"
@@ -39,24 +40,122 @@ func TestFold(t *testing.T) {
 func TestDCE(t *testing.T) {
 	b := builder.NewBuilder("dce")
 	b.Block("start")
-	
+
 	// Dead variable
 	_ = b.Add(ir.Kw, b.Con(1), b.Con(2))
-	
+
 	// Live variable
 	v2 := b.Add(ir.Kw, b.Con(10), b.Con(20))
 	b.Ret(ir.Kw, v2)
-	
+
 	f := b.Build()
 	// Before DCE, we should have 2 adds
 	if len(f.Blocks[0].Ins) != 2 {
 		t.Errorf("Expected 2 instructions before DCE, got %d", len(f.Blocks[0].Ins))
 	}
-	
+
 	opt.DCE(f)
-	
+
 	// After DCE, only 1 add should remain
 	if len(f.Blocks[0].Ins) != 1 {
 		t.Errorf("Expected 1 instruction after DCE, got %d", len(f.Blocks[0].Ins))
+	}
+}
+
+func findBlock(f *ir.Function, name string) *ir.Block {
+	for _, b := range f.Blocks {
+		if b.Name == name {
+			return b
+		}
+	}
+	return nil
+}
+
+// DCE must keep cross-block definitions. SSA renaming creates new temporary
+// IDs, so DCE has to use liveness recomputed after renaming.
+func TestDCEKeepsCrossBlockDefinitions(t *testing.T) {
+	b := builder.NewBuilder("dce_cross")
+	start := b.Block("start")
+	then := b.Block("then")
+	els := b.Block("else")
+	merge := b.Block("merge")
+
+	b.SetBlock(start)
+	p := b.Param(ir.Kw, "a")
+	b.Jnz(p, then, els)
+
+	b.SetBlock(then)
+	tv := b.Tmp("t", ir.Kw)
+	b.Ins(ir.Oadd, ir.Kw, tv, p, ir.NewInt(1), ir.Undef)
+	b.Jmp(merge)
+
+	b.SetBlock(els)
+	b.Ret(ir.Kw, ir.NewInt(2))
+
+	b.SetBlock(merge)
+	b.Ret(ir.Kw, tv)
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.DCE(f)
+
+	if got := findBlock(f, "then"); got == nil || len(got.Ins) != 1 {
+		t.Fatalf("DCE removed the live definition in @then: %+v", got)
+	}
+}
+
+func TestPhiElimParallelCopies(t *testing.T) {
+	b := builder.NewBuilder("swap")
+	start := b.Block("start")
+	left := b.Block("left")
+	right := b.Block("right")
+	merge := b.Block("merge")
+
+	b.SetBlock(start)
+	p := b.Param(ir.Kw, "p")
+	b.Jnz(p, left, right)
+
+	b.SetBlock(left)
+	lv := b.Copy(ir.Kw, p)
+	b.Jmp(merge)
+
+	b.SetBlock(right)
+	rv := b.Copy(ir.Kw, p)
+	b.Jmp(merge)
+
+	b.SetBlock(merge)
+	lo := b.Tmp("lo", ir.Kw)
+	hi := b.Tmp("hi", ir.Kw)
+	merge.Phis = []*ir.Phi{
+		{To: lo, Cls: ir.Kw, Args: []ir.Ref{lv, rv}, Blks: []*ir.Block{left, right}},
+		{To: hi, Cls: ir.Kw, Args: []ir.Ref{rv, lv}, Blks: []*ir.Block{left, right}},
+	}
+	b.Ret(ir.Kw, lo)
+
+	f := b.Build()
+	opt.PhiElim(f)
+
+	// Both sources are read before either destination is written. This is
+	// what makes swap-style phi copies safe.
+	for _, pred := range []*ir.Block{left, right} {
+		var destsSeen int
+		for _, ins := range pred.Ins {
+			if ins.Op != ir.Ocopy {
+				continue
+			}
+			if ins.To == lo || ins.To == hi {
+				destsSeen++
+				if destsSeen > 0 && ins.Arg[0].IsTmp() {
+					// Destination copies must read the fresh temporary, not
+					// one of the original values.
+					if ins.Arg[0] == lv || ins.Arg[0] == rv {
+						t.Fatalf("destination copy in @%s reads an original source: %+v", pred.Name, ins)
+					}
+				}
+			}
+		}
+		if destsSeen != 2 {
+			t.Fatalf("expected 2 destination copies in @%s, got %d", pred.Name, destsSeen)
+		}
 	}
 }
