@@ -29,10 +29,17 @@ func GVN(f *ir.Function) {
 	for i := range replacements {
 		replacements[i] = ir.Ref{Kind: ir.RTmp, Val: uint32(i)}
 	}
+	alias := newMemoryAlias(f)
 
-	// We process blocks in Dominator Tree order (DFS)
+	// We process blocks in Dominator Tree order (DFS).
 	var walk func(b *ir.Block)
 	walk = func(b *ir.Block) {
+		// Memory value numbering is intentionally block-local. Propagating
+		// load facts across the dominator tree is unsound around stores on
+		// non-dominating paths that later converge. Cross-block memory GVN
+		// needs a proper dataflow/memory-SSA analysis.
+		mem := make(map[memKey]ir.Ref)
+
 		// Track entries added in this scope to revert later
 		var scopeKeys []string
 
@@ -68,26 +75,43 @@ func GVN(f *ir.Function) {
 				continue
 			}
 
-			// Check if this expression was already computed.
-			//
-			// Loads are deliberately excluded: without alias analysis, two
-			// loads with the same address are not necessarily equal after a
-			// store, call, blit, or TLS access. CSE'ing them can change
-			// program behavior.
+			if clobbersAllMemory(ins.Op) {
+				clobberAll(mem)
+			}
+			if isStore(ins.Op) {
+				if root, ok := alias.storeRoot(ins); ok {
+					clobberRoot(mem, root)
+				} else {
+					clobberAll(mem)
+				}
+			}
+
+			// CSE pure expressions.
 			if !ins.To.IsUndef() && !ins.HasSideEffects() && !isMemoryRead(ins.Op) {
 				expr := formatInsExpr(ins)
 				if canonical, ok := valueTable[expr]; ok {
 					replacements[ins.To.Val] = canonical
 					continue // redundant instruction
-				} else {
-					addValue(expr, ins.To)
+				}
+				addValue(expr, ins.To)
+			}
+
+			// CSE loads after the alias analysis above has processed any
+			// clobbering effects earlier in the block.
+			if isMemoryRead(ins.Op) {
+				if key, ok := alias.loadKey(ins); ok {
+					if canonical, ok := mem[key]; ok {
+						replacements[ins.To.Val] = canonical
+						continue
+					}
+					mem[key] = ins.To
 				}
 			}
 			newIns = append(newIns, *ins)
 		}
 		b.Ins = newIns
 
-		// 3. Recurse down Dom Tree
+		// 3. Recurse down Dom Tree.
 		for s := b.Dom; s != nil; s = s.DLink {
 			walk(s)
 		}

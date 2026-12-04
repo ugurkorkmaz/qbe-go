@@ -27,6 +27,8 @@ jobs:
         run: go vet ./...
       - name: Compile and assemble tests
         run: go test -count=1 ./...
+      - name: Benchmark smoke
+        run: go test ./bench -run '^$' -bench . -benchtime=1x
       - name: Runtime tests
         env:
           QBE_RUNTIME: "1"

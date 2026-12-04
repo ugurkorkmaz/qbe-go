@@ -6,17 +6,32 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `qbe-go -version`, `qbe-go -g` source line directives, and a tag-triggered
+  release workflow that builds the darwin/arm64 archive and checksums.
 - Parser and full-pipeline fuzz targets with regression corpus support.
 - Deterministic semantic random-program tests with an expected-result oracle.
 - Differential tests comparing the optimized and lowering-only pipelines.
 - High-register-pressure spill/register-allocation stress tests.
+- ABI conformance tests for ten arguments, mixed integer/floating arguments,
+  and mixed register/stack arguments.
 - Coverage CI job and a nightly fuzz workflow.
-- `pipeline.Options` for compiling with optimizations disabled.
+- `pipeline.Options` for disabling optimizations or verification.
+- Structural IR verification after every pipeline stage, plus strict SSA
+  verification while the function is in SSA form.
+- Block-local alias-aware load CSE in GVN.
+- SCCP in the default pipeline, including word-width signed constant folding.
+- Integer identity peepholes (`add 0`, `mul 1`, shifts by zero, and related
+  operations).
+- Register-allocation reservations for physical input registers and improved
+  copy coalescing.
 
 ### Fixed
 
 - Reject functions without blocks and guard GVN against a missing entry block,
   fixing a fuzzer-discovered nil dereference.
+- Recompute liveness after ABI lowering so register allocation cannot overwrite
+  incoming argument registers before their parameter copies.
+- Interpret 32-bit constants correctly during SCCP folding.
 
 ## [v0.2.0] - 2026-12-04
 

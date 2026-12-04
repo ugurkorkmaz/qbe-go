@@ -49,6 +49,9 @@ func mergeLat(s1, s2 LatticeState) LatticeState {
 // The flow worklist follows control flow; the SSA worklist revisits users
 // when a value's lattice state changes.
 func SCCP(f *ir.Function) {
+	if f.Start == nil {
+		return
+	}
 	analysis.FillUse(f)
 	states := make([]LatticeState, f.NTmp)
 	for i := range states {
@@ -149,6 +152,8 @@ func visitIns(f *ir.Function, ins *ir.Instruction, states []LatticeState, ssaWL 
 		res = LatticeState{Kind: LatBot}
 	} else if s1.Kind == LatTop || (hasArg2 && s2.Kind == LatTop) {
 		res = LatticeState{Kind: LatTop}
+	} else if ins.Op == ir.Ocopy {
+		res = s1
 	} else {
 		c, ok := Fold(f, ins.Op, ins.Cls, s1.Con, s2.Con)
 		if ok {
@@ -184,6 +189,16 @@ func transform(f *ir.Function, states []LatticeState, blockExec []bool) {
 			b.Jmp = ir.Jump{Type: ir.Jxxx}
 			continue
 		}
+		for _, p := range b.Phis {
+			for i := range p.Args {
+				if p.Args[i].IsTmp() {
+					s := states[p.Args[i].Val]
+					if s.Kind == LatCon {
+						p.Args[i] = f.GetCon(s.Con.Val)
+					}
+				}
+			}
+		}
 		for i := range b.Ins {
 			ins := &b.Ins[i]
 			for n := 0; n < 3; n++ {
@@ -198,5 +213,12 @@ func transform(f *ir.Function, states []LatticeState, blockExec []bool) {
 				ins.Op = ir.Onop
 			}
 		}
+		if b.Jmp.Arg.IsTmp() {
+			s := states[b.Jmp.Arg.Val]
+			if s.Kind == LatCon {
+				b.Jmp.Arg = f.GetCon(s.Con.Val)
+			}
+		}
 	}
+	analysis.Liveness(f)
 }

@@ -12,6 +12,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/builder"
 	"github.com/ugurkorkmaz/qbe-go/codegen"
 	"github.com/ugurkorkmaz/qbe-go/ir"
+	"github.com/ugurkorkmaz/qbe-go/parser"
+	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
 // compileWithGlobals runs the normal library pipeline and returns assembly
@@ -54,6 +56,60 @@ func assertNotContains(t *testing.T, asm, want string) {
 	t.Helper()
 	if strings.Contains(asm, want) {
 		t.Errorf("unexpected %q in output:\n%s", want, asm)
+	}
+}
+
+func TestDebugLineDirectives(t *testing.T) {
+	p := parser.NewParser(`export function w $dbg(w %a) {
+@start
+	%b =w add %a, 1
+	ret %b
+}`)
+	funcs := p.Parse()
+	if err := p.Err(); err != nil {
+		t.Fatal(err)
+	}
+	f := funcs[0]
+	tgt := &arm64.ARM64Target{Apple: false, Debug: true, SourceFile: "input.ssa"}
+	var buf bytes.Buffer
+	tgt.Out = &buf
+	if err := pipeline.CompileFunction(f, tgt); err != nil {
+		t.Fatal(err)
+	}
+	if err := tgt.Emit(f, nil); err != nil {
+		t.Fatal(err)
+	}
+	asm := buf.String()
+	assertContains(t, asm, ".file 1 \"input.ssa\"")
+	assertContains(t, asm, ".loc 1 3 0")
+}
+
+func TestIntegerIdentityPeepholes(t *testing.T) {
+	tests := []struct {
+		name string
+		op   ir.Opcode
+		rhs  uint64
+	}{
+		{"add-zero", ir.Oadd, 0},
+		{"sub-zero", ir.Osub, 0},
+		{"mul-one", ir.Omul, 1},
+		{"and-all-ones", ir.Oand, 0xffffffff},
+		{"or-zero", ir.Oor, 0},
+		{"xor-zero", ir.Oxor, 0},
+		{"shl-zero", ir.Oshl, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b := builder.NewBuilder("identity")
+			b.Block("start")
+			a := b.Param(ir.Kw, "a")
+			r := b.Tmp("r", ir.Kw)
+			b.Ins(tc.op, ir.Kw, r, a, b.Con(tc.rhs), ir.Undef)
+			b.Ret(ir.Kw, r)
+
+			asm := compile(t, b.Build())
+			assertNotContains(t, asm, "\t"+tc.op.String()+" ")
+		})
 	}
 }
 

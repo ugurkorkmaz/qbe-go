@@ -22,6 +22,9 @@ type Options struct {
 	// DisableOptimizations skips target peepholes and the generic optimizer.
 	// Phi elimination and all mandatory lowering stages still run.
 	DisableOptimizations bool
+	// DisableVerification skips structural and SSA verification between
+	// stages. Verification is enabled by default.
+	DisableVerification bool
 }
 
 // CompileSSA parses QBE SSA source and emits it through target.
@@ -56,7 +59,9 @@ func CompileWithOptions(funcs []*ir.Function, data []*ir.Data, globals []string,
 		target.EmitData(d)
 	}
 	for _, f := range funcs {
-		CompileFunctionWithOptions(f, target, opts)
+		if err := CompileFunctionWithOptions(f, target, opts); err != nil {
+			return err
+		}
 		if err := target.Emit(f, globals); err != nil {
 			return fmt.Errorf("emit %s: %w", f.Name, err)
 		}
@@ -68,22 +73,72 @@ func CompileWithOptions(funcs []*ir.Function, data []*ir.Data, globals []string,
 //
 // The function must already be in SSA form. Parsed .ssa input is already SSA;
 // builder-created IR should be passed through analysis.SSA first.
-func CompileFunction(f *ir.Function, target arch.Target) {
-	CompileFunctionWithOptions(f, target, Options{})
+func CompileFunction(f *ir.Function, target arch.Target) error {
+	return CompileFunctionWithOptions(f, target, Options{})
 }
 
 // CompileFunctionWithOptions is CompileFunction with explicit pipeline options.
-func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options) {
+func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options) error {
 	analysis.Prepare(f)
+	ssa := analysis.IsSSA(f)
+	if err := verify("prepare", f, ssa, opts); err != nil {
+		return err
+	}
+
 	if !opts.DisableOptimizations {
 		target.Simplify(f)
+		if err := verify("simplify", f, ssa, opts); err != nil {
+			return err
+		}
+		opt.SCCP(f)
+		if err := verify("SCCP", f, ssa, opts); err != nil {
+			return err
+		}
 		opt.GVN(f)
+		if err := verify("GVN", f, ssa, opts); err != nil {
+			return err
+		}
 		opt.DCE(f)
+		if err := verify("DCE", f, ssa, opts); err != nil {
+			return err
+		}
 		opt.CopyProp(f)
+		if err := verify("copy propagation", f, ssa, opts); err != nil {
+			return err
+		}
 	}
+
 	// Phi elimination is part of lowering, not an optional optimization.
 	opt.PhiElim(f)
+	if err := verify("phi elimination", f, false, opts); err != nil {
+		return err
+	}
 	codegen.Spill(f, target)
+	if err := verify("spilling", f, false, opts); err != nil {
+		return err
+	}
 	target.ABI0(f)
+	if err := verify("ABI lowering", f, false, opts); err != nil {
+		return err
+	}
 	codegen.NewRegAllocator(f, target).Allocate()
+	if err := verify("register allocation", f, false, opts); err != nil {
+		return err
+	}
+	return nil
+}
+
+func verify(stage string, f *ir.Function, ssa bool, opts Options) error {
+	if opts.DisableVerification {
+		return nil
+	}
+	if err := analysis.VerifyFunction(f); err != nil {
+		return fmt.Errorf("verify after %s: %w", stage, err)
+	}
+	if ssa {
+		if err := analysis.VerifySSA(f); err != nil {
+			return fmt.Errorf("verify SSA after %s: %w", stage, err)
+		}
+	}
+	return nil
 }

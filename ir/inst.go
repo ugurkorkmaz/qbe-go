@@ -30,6 +30,10 @@ type Instruction struct {
 	// For example, "add %p, 8; load %a" can become "load %a+8" by setting
 	// Arg[0]=%p and Off=8. Non-memory instructions leave it at zero.
 	Off int32
+
+	// Line is the source line this instruction came from, or zero for
+	// generated instructions. It is used only for debug line directives.
+	Line uint32
 }
 
 // Phi is an SSA phi node. It selects one argument based on the predecessor

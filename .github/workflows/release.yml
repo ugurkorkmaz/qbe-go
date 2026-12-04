@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish darwin/arm64
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.mod
+      - name: Verify arm64 toolchain
+        run: test "$(go env GOARCH)" = "arm64"
+      - name: Build release archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          dir="qbe-go-${TAG}-darwin-arm64"
+          rm -rf "$dir" dist
+          mkdir -p "$dir" dist
+          go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o "$dir/qbe-go" .
+          cp README.md LICENSE CHANGELOG.md "$dir/"
+          tar -czf "dist/${dir}.tar.gz" "$dir"
+          (cd dist && shasum -a 256 "${dir}.tar.gz" > SHA256SUMS)
+      - name: Publish assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
+              --title "QBE-Go $TAG" --generate-notes
+          fi

@@ -392,6 +392,23 @@ func (p *Parser) localOrCreate(name string, cls ir.Class) ir.Ref {
 //	jmp @target
 //	jnz %cond, @true, @false
 func (p *Parser) parseInstruction() {
+	line := p.tok.Line
+	block := p.builder.CurBlock()
+	start := 0
+	if block != nil {
+		start = len(block.Ins)
+	}
+	defer func() {
+		if block == nil {
+			return
+		}
+		for i := start; i < len(block.Ins); i++ {
+			if block.Ins[i].Line == 0 {
+				block.Ins[i].Line = uint32(line)
+			}
+		}
+	}()
+
 	if p.tok.Kind == TokLocal {
 		targetName := p.tok.Val
 		p.next()

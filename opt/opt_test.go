@@ -109,6 +109,49 @@ func TestDCEKeepsCrossBlockDefinitions(t *testing.T) {
 
 // TestGVNRemovesRedundantExpression checks that two identical arithmetic
 // expressions are reduced to one.
+// TestFoldWordSemantics checks that word constants are interpreted as 32-bit
+// values, including signed division, shifts, and comparisons.
+func TestFoldWordSemantics(t *testing.T) {
+	f := &ir.Function{}
+	tests := []struct {
+		op   ir.Opcode
+		l, r uint64
+		want uint32
+	}{
+		{ir.Osar, 2147483648, 31, 0xffffffff},
+		{ir.Odiv, 4294967040, 8, 0xffffffe0},
+		{ir.Orem, 4294967284, 7, 0xfffffffb},
+		{ir.Oshr, 4294967296, 1, 0},
+		{ir.Oudiv, 1, 4294967297, 1},
+		{ir.Ourem, 4294967296, 7, 0},
+	}
+	for _, tc := range tests {
+		got, ok := opt.Fold(f, tc.op, ir.Kw, ir.Constant{Val: tc.l}, ir.Constant{Val: tc.r})
+		if !ok || uint32(got.Val) != tc.want {
+			t.Errorf("Fold(%v, %#x, %#x) = %#x, %v; want %#x", tc.op, tc.l, tc.r, got.Val, ok, tc.want)
+		}
+	}
+}
+
+// TestSCCPFoldsConstantChain checks constant propagation through arithmetic
+// and a return value.
+func TestSCCPFoldsConstantChain(t *testing.T) {
+	b := builder.NewBuilder("sccp")
+	b.Block("start")
+	v := b.Add(ir.Kw, b.Con(2), b.Con(3))
+	b.Ret(ir.Kw, b.Add(ir.Kw, v, b.Con(4)))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.SCCP(f)
+	opt.DCE(f)
+
+	ret := f.Start.Jmp.Arg
+	if ret.Kind != ir.RCon || f.Constants[ret.Val].Val != 9 {
+		t.Fatalf("expected return constant 9, got %v", ret)
+	}
+}
+
 // TestGVNEmptyFunction checks that GVN tolerates a function with no blocks.
 func TestGVNEmptyFunction(t *testing.T) {
 	opt.GVN(&ir.Function{})
@@ -138,6 +181,135 @@ func TestGVNRemovesRedundantExpression(t *testing.T) {
 	}
 	if adds != 1 {
 		t.Fatalf("expected one add after GVN, got %d", adds)
+	}
+}
+
+// TestGVNCSEStableLoad checks that two loads from the same stable address are
+// merged when no clobbering operation appears between them.
+func TestGVNCSEStableLoad(t *testing.T) {
+	b := builder.NewBuilder("gvn_stable_load")
+	b.Block("start")
+	p := b.Param(ir.Kl, "p")
+	first := b.Load(ir.Kw, p)
+	second := b.Load(ir.Kw, p)
+	b.Ret(ir.Kw, b.Add(ir.Kw, first, second))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("expected one stable load after GVN, got %d", loads)
+	}
+}
+
+// TestGVNDistinctAllocsDoNotAlias checks that a store through one allocation
+// does not invalidate a load from a different allocation.
+func TestGVNDistinctAllocsDoNotAlias(t *testing.T) {
+	b := builder.NewBuilder("gvn_distinct_allocs")
+	b.Block("start")
+	a := b.Tmp("a", ir.Kl)
+	c := b.Tmp("c", ir.Kl)
+	b.Ins(ir.Oalloc8, ir.Kl, a, b.Con(16), ir.Undef, ir.Undef)
+	b.Ins(ir.Oalloc8, ir.Kl, c, b.Con(16), ir.Undef, ir.Undef)
+	first := b.Load(ir.Kw, a)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(7), c, ir.Undef)
+	second := b.Load(ir.Kw, a)
+	b.Ret(ir.Kw, b.Add(ir.Kw, first, second))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("expected one load after non-aliasing store, got %d", loads)
+	}
+}
+
+// TestGVNStoreSameAllocInvalidates checks that a store through an allocation
+// invalidates a previously remembered load from that allocation.
+func TestGVNStoreSameAllocInvalidates(t *testing.T) {
+	b := builder.NewBuilder("gvn_same_alloc")
+	b.Block("start")
+	a := b.Tmp("a", ir.Kl)
+	b.Ins(ir.Oalloc8, ir.Kl, a, b.Con(16), ir.Undef, ir.Undef)
+	first := b.Load(ir.Kw, a)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(7), a, ir.Undef)
+	second := b.Load(ir.Kw, a)
+	b.Ret(ir.Kw, b.Add(ir.Kw, first, second))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 2 {
+		t.Fatalf("expected both loads to survive after same-allocation store, got %d", loads)
+	}
+}
+
+// TestGVNMemoryIsBlockLocal checks that GVN does not carry load facts across
+// a control-flow merge where a non-dominating path may have stored memory.
+func TestGVNMemoryIsBlockLocal(t *testing.T) {
+	b := builder.NewBuilder("gvn_mem_cfg")
+	start := b.Block("start")
+	then := b.Block("then")
+	els := b.Block("else")
+	merge := b.Block("merge")
+
+	b.SetBlock(start)
+	p := b.Param(ir.Kl, "p")
+	first := b.Load(ir.Kw, p)
+	b.Jnz(first, then, els)
+
+	b.SetBlock(then)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, b.Con(7), p, ir.Undef)
+	b.Jmp(merge)
+
+	b.SetBlock(els)
+	b.Jmp(merge)
+
+	b.SetBlock(merge)
+	second := b.Load(ir.Kw, p)
+	b.Ret(ir.Kw, second)
+
+	f := b.Build()
+	analysis.Prepare(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 2 {
+		t.Fatalf("expected block-local loads to survive, got %d", loads)
 	}
 }
 

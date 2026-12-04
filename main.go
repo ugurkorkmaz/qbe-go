@@ -12,6 +12,9 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
+// version is overridden by release builds with -ldflags -X main.version=...
+var version = "dev"
+
 // main implements the standalone .ssa -> assembly command.
 //
 // On macOS the default target is arm64_apple, because symbols and TLS use
@@ -23,10 +26,16 @@ func main() {
 	}
 	outPath := flag.String("o", "", "Output assembly file")
 	targetName := flag.String("t", defaultTarget, "Target architecture (arm64, arm64_apple)")
+	showVersion := flag.Bool("version", false, "Print version and exit")
+	debug := flag.Bool("g", false, "Emit source line debug directives")
 	flag.Parse()
 
+	if *showVersion {
+		fmt.Printf("qbe-go %s\n", version)
+		return
+	}
 	if flag.NArg() == 0 {
-		fmt.Printf("Usage: qbe-go [-o output.s] [-t target] <input.ssa>\n")
+		fmt.Printf("Usage: qbe-go [-version] [-o output.s] [-t target] <input.ssa>\n")
 		os.Exit(1)
 	}
 
@@ -58,6 +67,8 @@ func main() {
 		out = f
 	}
 	target.Out = out
+	target.Debug = *debug
+	target.SourceFile = inputPath
 
 	// 3. Parse, lower, and emit through the shared backend pipeline.
 	if err := pipeline.CompileSSA(input, target); err != nil {

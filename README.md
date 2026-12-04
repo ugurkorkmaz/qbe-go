@@ -220,6 +220,8 @@ qbe-go [-o output.s] [-t target] <input.ssa>
 |---|---|---|
 | `-o` | standard output | Write assembly to a file instead of stdout. |
 | `-t` | `arm64_apple` on macOS, otherwise `arm64` | Select the target backend. Supported values: `arm64`, `arm64_apple`. |
+| `-g` | off | Emit `.file`/`.loc` source line directives for DWARF line tables. |
+| `-version` | off | Print the build version and exit. |
 | positional argument | required | Input `.ssa` file. |
 
 Examples:
@@ -273,7 +275,9 @@ The CLI runs the following pipeline for every function:
                     │
             target.Simplify    (ARM64 peepholes + address folding)
                     │
-                opt.GVN    (pure expressions only)
+                opt.SCCP    (constant propagation)
+                    │
+                opt.GVN    (pure expressions + block-local loads)
                     │
                 opt.DCE
                     │
@@ -303,8 +307,9 @@ there is only one implementation of the pass order and lowering contract.
 | `parser` | Parses QBE text into functions, data objects, types, blocks, phis, and instructions. Parse errors are recoverable through `Parser.Err()`. |
 | `analysis.Prepare` | Rebuilds CFG predecessors, RPO, dominators, dominance frontiers, liveness, and use/def information for already-SSA parser input. It does not rename temporaries. |
 | `analysis.SSA` | Constructs SSA for builder-created or other non-SSA IR: inserts phis, renames temporaries, and recomputes liveness. |
-| `target.Simplify` | Target-specific peepholes, including `madd`/`msub` fusion and folding `add base, constant` into a single load/store offset. |
-| `opt.GVN` | Scoped global value numbering over the dominator tree. Memory reads are deliberately excluded until alias analysis exists. |
+| `target.Simplify` | Target-specific peepholes, including `madd`/`msub` fusion, integer identities, and folding `add base, constant` into a single load/store offset. |
+| `opt.SCCP` | Sparse constant propagation followed by DCE. |
+| `opt.GVN` | Scoped value numbering over the dominator tree for pure expressions, plus block-local load CSE using conservative alias roots. |
 | `opt.DCE` | Iterative dead-code elimination for pure, unused results. |
 | `opt.CopyProp` | Collapses single-definition copy chains and redundant phis. It runs before `PhiElim`. |
 | `opt.PhiElim` | Replaces phi nodes with parallel copies on CFG edges, creating critical-edge blocks when necessary. |
@@ -325,6 +330,10 @@ The order matters:
 - Run `Spill` before `ABI0`, because spilling rewrites high-level temporaries.
 - Run `ABI0` before register allocation, because ABI lowering introduces
   physical-register moves and frame locations.
+- The pipeline verifies structural IR after every stage and strict SSA
+  invariants while the function is still in SSA form. Set
+  `pipeline.Options{DisableVerification: true}` only when profiling the
+  compiler itself.
 
 If you embed QBE-Go, keep this order unless you have a specific reason to
 replace a stage.
@@ -524,6 +533,25 @@ macOS, including the details that matter for C interoperability.
 - By-value aggregate parameters and arguments may use frame blobs so the
   callee receives a stable address.
 
+### Debug line information
+
+The CLI can attach source line directives to generated assembly:
+
+```sh
+./qbe-go -g -o out.s input.ssa
+```
+
+This emits `.file`/`.loc` directives and lets the platform assembler produce a
+DWARF line table. The line table maps original `.ssa` instructions to generated
+instructions; instructions introduced by lowering have no source line.
+
+### ABI conformance tests
+
+In addition to the upstream ABI corpus, `test/abi/` contains generated calls
+for ten integer arguments, mixed integer/floating arguments, and mixed
+register/stack arguments. These tests caught and now guard against register
+liveness bugs around ABI parameter copies.
+
 ### Apple-specific details
 
 - Mach-O symbol names receive the `_` prefix in `arm64_apple` mode.
@@ -591,12 +619,12 @@ The default pipeline is designed around correctness first, then code size.
 | Pass | Default? | Purpose |
 |---|---|---|
 | `target.Simplify` | Yes | ARM64 peepholes, including `madd`/`msub` fusion and address folding. |
-| `opt.GVN` | Yes | Value numbering over the dominator tree for pure expressions. Loads are excluded until alias analysis exists. |
+| `opt.GVN` | Yes | Value numbering over the dominator tree for pure expressions, plus block-local load CSE with conservative alias roots. |
 | `opt.DCE` | Yes | Remove pure instructions whose results are unused. |
 | `opt.CopyProp` | Yes | Collapse single-definition copy chains and redundant phis. Must run before `PhiElim`. |
 | `opt.PhiElim` | Yes | Replaces phis with parallel copies on CFG edges, including critical-edge splitting. Self-assignments are dropped. |
+| `opt.SCCP` | Yes | Sparse constant propagation for integer operations, copies, and comparisons. |
 | `opt.Fold` | Helper | Constant-folding helpers used by optimization code. |
-| `opt.SCCP` | No | Basic sparse conditional constant propagation; not enabled in the default CLI pipeline yet. |
 
 ### Why the optimizer is conservative
 
@@ -621,8 +649,8 @@ on the test workloads:
 |---|---:|---:|
 | `sum` | 26 ins / 522 B | 18 ins / 355 B |
 | `fib` | 50 ins / 992 B | 42 ins / 812 B |
-| `mandel` | 152 ins / 3040 B | 116 ins / 2343 B |
-| `spill1` | 226 ins / 4448 B | 173 ins / 3288 B |
+| `mandel` | 152 ins / 3040 B | 117 ins / 2355 B |
+| `spill1` | 226 ins / 4448 B | 171 ins / 3255 B |
 
 The improvements come from caller-saved register preference, loop-aware
 spilling, GVN, address folding, copy propagation, and `madd`/`msub` fusion.
@@ -672,12 +700,14 @@ The runtime suite also includes generated tests under `test/`:
   optimizer and once with optimizations disabled, then compares both results.
 - `test/regalloc` generates high-register-pressure programs around and above
   the 22-GPR limit, with and without call-live values.
+- `test/abi` exercises ten-argument calls and mixed integer/floating/stack
+  argument placement.
 
 The default `go test ./...` compiles and assembles these cases. Execution is
 opt-in like the upstream runtime corpus:
 
 ```sh
-QBE_RUNTIME=1 go test ./test/semantic ./test/differential ./test/regalloc -v
+QBE_RUNTIME=1 go test ./test/semantic ./test/differential ./test/regalloc ./test/abi -v
 ```
 
 ### Corpus notes
@@ -750,12 +780,19 @@ go tool cover -func=coverage.out
 
 The CI workflow uploads `coverage.out` as an artifact.
 
+### Releases
+
+Tagging a commit with `v*` triggers `.github/workflows/release.yml`. The
+workflow builds a versioned `darwin/arm64` archive, generates `SHA256SUMS`, and
+publishes both assets to the GitHub release. Release builds inject the tag into
+`qbe-go -version` with linker flags.
+
 ### Continuous integration
 
 The workflow in `.github/workflows/ci.yml` runs four jobs:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
-  and the opt-in runtime suites.
+  a benchmark smoke run, and the opt-in runtime suites.
 - **Linux build:** `go vet` and the platform-independent test suite, catching
   cross-platform build regressions without executing ARM64 binaries.
 - **Fuzz smoke:** short parser and pipeline fuzzing runs to catch panics in
@@ -787,10 +824,10 @@ below are from an Apple M1 development machine running Go 1.27.4.
 
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
-| `BenchmarkParseMandel` | ≈ 65.6 µs/op | 45.6 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 247 µs/op | 182 KB/op | 2,067 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 327 µs/op | 294 KB/op | 2,047 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 44.1 µs/op | 41.7 KB/op | 345 allocs/op |
+| `BenchmarkParseMandel` | ≈ 65.8 µs/op | 45.8 KB/op | 151 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 303 µs/op | 238 KB/op | 2,422 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 383 µs/op | 326 KB/op | 2,191 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 59.7 µs/op | 62.6 KB/op | 449 allocs/op |
 
 The benchmark workloads cover:
 
@@ -803,7 +840,7 @@ The benchmark workloads cover:
 The benchmark pipeline matches the CLI exactly:
 
 ```text
-Prepare -> Simplify -> GVN -> DCE -> CopyProp -> PhiElim
+Prepare -> Simplify -> SCCP -> GVN -> DCE -> CopyProp -> PhiElim
         -> Spill -> ABI0 -> RegAlloc -> Emit
 ```
 
@@ -818,8 +855,9 @@ The backend currently favors compact, predictable code:
   traffic.
 - **Loop-aware spilling.** Spill costs include loop depth and use/def
   information; the safe limits are 22 GPRs / 28 FPRs.
-- **Conservative GVN.** Pure expressions are value-numbered, but loads are not
-  merged across stores or calls without alias analysis.
+- **Block-local memory GVN.** Stable loads are CSE'd within a block using
+  conservative allocation/symbol roots; cross-block memory facts are not
+  propagated.
 - **Address folding.** `add base, constant` feeding a single load/store becomes
   an offset addressing mode.
 - **Instruction fusion.** ARM64 `madd`/`msub` patterns replace separate
@@ -827,8 +865,8 @@ The backend currently favors compact, predictable code:
 - **Copy cleanup.** Single-definition copy chains and redundant phis are
   removed before phi elimination.
 
-Compile time remains lightweight: `50x mandel` takes roughly 0.28 seconds on
-the M1 development machine.
+Compile time remains lightweight: `50x mandel` takes roughly 0.30 seconds on
+the M1 development machine, including verification and optimization.
 
 ---
 
@@ -842,7 +880,7 @@ the M1 development machine.
 | `builder/` | Fluent API for constructing IR. |
 | `parser/` | QBE `.ssa` lexer and parser. |
 | `analysis/` | CFG, RPO, dominators, dominance frontiers, liveness, loop depth, SSA construction, verification. |
-| `opt/` | DCE, GVN, copy propagation, phi elimination, SCCP helpers, constant folding. |
+| `opt/` | SCCP, GVN, DCE, copy propagation, phi elimination, and constant folding. |
 | `codegen/` | Spilling and register allocation. |
 | `arch/` | Target interface and architecture implementations. |
 | `arch/arm64/` | ARM64 lowering, AAPCS64 ABI, peepholes, and assembly emission. |
@@ -852,6 +890,7 @@ the M1 development machine.
 | `test/semantic/` | Deterministic random programs with an expected-result oracle. |
 | `test/differential/` | Optimized vs lowering-only pipeline comparisons. |
 | `test/regalloc/` | High-register-pressure programs and spill tests. |
+| `test/abi/` | Generated register/stack/mixed-class ABI conformance tests. |
 | `test/frontends/` | Test-only language frontends and their shared harness. |
 | `bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |
@@ -890,10 +929,10 @@ users can replace any stage while keeping the rest of the pipeline intact.
   validated end-to-end. `-t arm64` emits non-Apple assembly conventions but is
   not covered by the macOS harness.
 - **No AMD64 backend.** `arch/amd64` is a placeholder.
-- **No alias analysis.** GVN intentionally avoids memory loads, and other
-  memory optimizations are conservative.
-- **SCCP is not in the default pipeline.** It exists as a basic implementation
-  and needs more validation before enabling.
+- **Block-local alias analysis only.** GVN can CSE stable loads within a basic
+  block, but it does not propagate memory facts across control-flow joins.
+- **SCCP is conservative.** It folds constants and copies, but does not yet
+  perform aggressive branch folding or unreachable-block elimination.
 - **Not all of QBE is implemented.** The supported subset is defined by the
   parser, backend, and test corpus; unsupported features may fail to parse or
   lower.
@@ -903,9 +942,9 @@ users can replace any stage while keeping the rest of the pipeline intact.
 ### Possible next steps
 
 - A validated non-Apple ARM64 target with ELF conventions and Linux tests.
-- Alias analysis and safe memory GVN/load elimination.
-- A complete SCCP pass and additional loop optimizations.
-- Better copy coalescing and register-allocation heuristics.
+- Cross-block alias analysis and memory GVN.
+- More aggressive branch folding and unreachable-block elimination.
+- Further register-allocation and copy-coalescing tuning.
 - An AMD64 backend implementing `arch.Target`.
 - More upstream QBE tests and cross-target CI.
 
@@ -999,11 +1038,13 @@ Yes. The parser, IR, analyses, optimizations, code generator, and ARM64 target
 are separate packages. See [Library Usage](#library-usage) for a complete
 pipeline example.
 
-### Why doesn't GVN merge loads?
+### Why doesn't GVN merge loads across blocks?
 
-Without alias analysis, two syntactically identical loads may observe different
-values after a store, call, `blit`, or TLS access. GVN therefore only
-value-numbers pure expressions today.
+GVN performs block-local memory value numbering today. It tracks distinct
+allocation, symbol, frame, and stack roots, but it deliberately does not carry
+load facts across control-flow joins: a store on a non-dominating path can
+change memory before the join. Cross-block memory GVN needs a proper dataflow
+or memory-SSA analysis.
 
 ### How do I add a new backend?
 
