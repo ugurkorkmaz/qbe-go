@@ -584,10 +584,14 @@ not only against QBE-Go's own output.
 ### Spilling
 
 Before register allocation, `codegen.Spill` rewrites values that exceed the
-target's safe register budget into unique frame slots.
+target's safe register budget into frame slots.
 
 - Spill choices use loop depth and use/def cost, so hot loop values are kept in
   registers where possible.
+- Spill slots are reused when live ranges do not interfere, reducing frame
+  size.
+- Reloads are cached within a block until a call or redefinition, avoiding
+  repeated loads of the same slot.
 - Call-live values are spilled because calls may clobber caller-saved
   registers.
 - The allocator's safe limits are currently **22 GPRs** and **28 FPRs**.
@@ -662,7 +666,7 @@ on the test workloads:
 | `sum` | 26 ins / 522 B | 18 ins / 355 B |
 | `fib` | 50 ins / 992 B | 42 ins / 812 B |
 | `mandel` | 152 ins / 3040 B | 117 ins / 2355 B |
-| `spill1` | 226 ins / 4448 B | 171 ins / 3255 B |
+| `spill1` | 226 ins / 4448 B | 170 ins / 3195 B |
 
 The improvements come from caller-saved register preference, loop-aware
 spilling, GVN, address folding, copy propagation, and `madd`/`msub` fusion.
@@ -837,9 +841,9 @@ below are from an Apple M1 development machine running Go 1.27.4.
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
 | `BenchmarkParseMandel` | ≈ 65.7 µs/op | 45.8 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 320 µs/op | 264 KB/op | 2,611 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 390 µs/op | 333 KB/op | 2,333 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 64.7 µs/op | 74.1 KB/op | 511 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 317 µs/op | 261 KB/op | 2,678 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 422 µs/op | 353 KB/op | 2,733 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 63.7 µs/op | 74.1 KB/op | 511 allocs/op |
 
 The benchmark workloads cover:
 

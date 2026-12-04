@@ -10,9 +10,9 @@ Representative results on an Apple M1 (darwin/arm64), Go 1.27:
 
 ```text
 BenchmarkParseMandel-8       65719 ns/op   45776 B/op    151 allocs/op
-BenchmarkCompileMandel-8    319777 ns/op  263607 B/op   2611 allocs/op
-BenchmarkCompileSpill1-8    390388 ns/op  333121 B/op   2333 allocs/op
-BenchmarkCompileGVNLoop-8     64704 ns/op   74100 B/op    511 allocs/op
+BenchmarkCompileMandel-8    317045 ns/op  260677 B/op   2678 allocs/op
+BenchmarkCompileSpill1-8    422009 ns/op  352786 B/op   2733 allocs/op
+BenchmarkCompileGVNLoop-8     63727 ns/op   74100 B/op    511 allocs/op
 ```
 
 Runtime behavior is covered by the opt-in harness in `../test`:

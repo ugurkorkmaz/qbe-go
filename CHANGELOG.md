@@ -9,6 +9,13 @@ All notable changes to this project will be documented in this file.
 - Block-local store-to-load forwarding and dead-store elimination.
 - Offset- and width-sensitive alias invalidation for memory GVN.
 - `-dump-ir` tooling with QBE-like IR output after every pipeline stage.
+- Spill-slot reuse for non-interfering live ranges.
+- Per-block reload caching for spilled values.
+
+### Fixed
+
+- Include jump operands in spill-slot interference so reused slots cannot
+  corrupt branch or return values.
 
 ## [v0.4.0] - 2026-12-04
 
