@@ -13,9 +13,8 @@ darwin/arm64_apple backend.
   capped output.
 
 Files starting with `_` are upstream developer/scratch tests and are not part
-of the harness. Aggregate/HFA ABI, `blit`, and variadic calls are supported.
-Tests using variadic function definitions, `env`, threads, or dark types are
-kept for future work but are not included in either list yet.
+of the harness. `dark.ssa` is excluded because upstream QBE skips it on
+`arm64_apple`.
 
 `queen.ssa` is compile-only because its runtime exceeds the default safety
 budget.

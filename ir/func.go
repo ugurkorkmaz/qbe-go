@@ -46,6 +46,12 @@ type Function struct {
 	// RetPtrSlot is the frame distance (below x29) of the saved sret
 	// pointer for aggregate returns larger than 16 bytes. Zero means unset.
 	RetPtrSlot int
+
+	// Variadic marks a function with a trailing "...".
+	Variadic bool
+	// VarargStackOffset is the byte offset of the first anonymous stack
+	// argument, relative to the first incoming stack argument.
+	VarargStackOffset int
 }
 
 // Temporary represents metadata for a temporary variable

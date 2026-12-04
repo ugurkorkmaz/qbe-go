@@ -25,9 +25,9 @@ import (
 // the current darwin/arm64_apple backend. They are compiled and assembled,
 // but not executed, by default.
 //
-// Excluded upstream files use variadic function definitions, env arguments,
-// threads, dark types, or target skip markers. queen.ssa is kept in the
-// compile-only set because its runtime exceeds the default safety budget.
+// dark.ssa is excluded because upstream QBE skips it on arm64_apple.
+// queen.ssa is kept in the compile-only set because its runtime exceeds the
+// default safety budget.
 var compileTests = []string{
 	"abi1.ssa",
 	"abi2.ssa",
@@ -49,6 +49,7 @@ var compileTests = []string{
 	"double.ssa",
 	"dynalloc.ssa",
 	"echo.ssa",
+	"env.ssa",
 	"eucl.ssa",
 	"euclc.ssa",
 	"fixarg.ssa",
@@ -83,6 +84,9 @@ var compileTests = []string{
 	"strcmp.ssa",
 	"strspn.ssa",
 	"sum.ssa",
+	"tls.ssa",
+	"vararg1.ssa",
+	"vararg2.ssa",
 }
 
 // Runtime tests are opt-in because they execute generated binaries. Every
@@ -108,6 +112,7 @@ var runtimeTests = []string{
 	"double.ssa",
 	"dynalloc.ssa",
 	"echo.ssa",
+	"env.ssa",
 	"eucl.ssa",
 	"euclc.ssa",
 	"fixarg.ssa",
@@ -141,6 +146,9 @@ var runtimeTests = []string{
 	"strcmp.ssa",
 	"strspn.ssa",
 	"sum.ssa",
+	"tls.ssa",
+	"vararg1.ssa",
+	"vararg2.ssa",
 }
 
 func compileFile(t *testing.T, path string) []byte {

@@ -45,7 +45,7 @@ func (ra *RegAllocator) findGlobalLiveAcrossCalls() map[uint32]bool {
 	global := make(map[uint32]bool)
 	for _, b := range ra.F.Blocks {
 		for callIdx, ins := range b.Ins {
-			if ins.Op != ir.Ocall {
+			if ins.Op != ir.Ocall && ins.Op != ir.Otlsaddr {
 				continue
 			}
 			usedAfter := make(map[uint32]bool)

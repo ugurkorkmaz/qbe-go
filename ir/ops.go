@@ -115,13 +115,16 @@ const (
 	Ocall
 	Opar
 	Oparc
+	Opare // environment parameter (x9)
 	Oarg
 	Oargc
+	Oarge // environment argument (x9)
 	Oargv // variadic argument marker
 	Oretc
-	Omadd // dst = src1 * src2 + src3
-	Omsub // dst = src3 - src1 * src2
-	Oblit // memmove(dst=Arg[1], src=Arg[0], n=Arg[2])
+	Omadd    // dst = src1 * src2 + src3
+	Omsub    // dst = src3 - src1 * src2
+	Oblit    // memmove(dst=Arg[1], src=Arg[0], n=Arg[2])
+	Otlsaddr // load the thread-local address of Arg[0]
 )
 
 var opNames = map[Opcode]string{
@@ -133,7 +136,8 @@ var opNames = map[Opcode]string{
 	Ostoreb: "storeb", Ostoreh: "storeh", Ostorew: "storew", Ostorel: "storel",
 	Oloadsb: "loadsb", Oloadub: "loadub", Oloadsh: "loadsh", Oloaduh: "loaduh",
 	Oloadsw: "loadsw", Oloaduw: "loaduw", Oload: "load",
-	Ocopy: "copy", Onop: "nop", Ocall: "call", Oargv: "argv",
+	Ocopy: "copy", Onop: "nop", Ocall: "call",
+	Oargv: "argv", Opare: "pare", Oarge: "arge", Otlsaddr: "tlsaddr",
 	Omadd: "madd", Omsub: "msub", Oblit: "blit",
 }
 

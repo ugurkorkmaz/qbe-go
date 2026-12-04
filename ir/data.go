@@ -12,6 +12,7 @@ type DataItem struct {
 type Data struct {
 	Label    string
 	Exported bool
+	Thread   bool
 	Items    []DataItem
 }
 

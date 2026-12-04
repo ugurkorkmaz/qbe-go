@@ -18,6 +18,13 @@ All notable changes to this project will be documented in this file.
 - Original QBE aggregate/memory tests are now part of the compile and runtime
   suites (`abi1`–`abi9`, `mem1`–`mem3`), plus `isel5`, `echo`, `load2`, and
   `load3`.
+- Variadic function definitions with `...`, `vastart`, and `vaarg` using the
+  Apple ARM64 stack-based va_list convention.
+- QBE `env` arguments through x9 (`Opare`/`Oarge`).
+- Mach-O thread-local storage: `thread data`, `thread $sym` address access,
+  TLS descriptors, and `__tlv_bootstrap`.
+- Dynamic-size `alloc` via 16-byte-aligned stack adjustment.
+- Enabled the upstream `env`, `tls`, `vararg1`, and `vararg2` tests.
 
 ### Fixed
 

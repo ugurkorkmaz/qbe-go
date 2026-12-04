@@ -11,8 +11,8 @@ The current focus is **Apple Silicon**: `darwin` + `arm64` using the
 - Pure Go, no CGO.
 - Complete-looking ARM64 pipeline for the supported subset:
   - `.ssa` text parser (functions, data, types, phis, fallthrough blocks,
-    float literals, constants, calls, memory operations, `blit`, and `alloc`
-    with constant size).
+    float literals, constants, calls, memory operations, `blit`, variadic
+    definitions, `alloc`, and thread-local data).
   - CFG/dominator/liveness/SSA analyses.
   - DCE, phi elimination, madd/msub fusion.
   - Register allocation, stack spilling, callee-saved GPR/FPR handling.
@@ -20,17 +20,17 @@ The current focus is **Apple Silicon**: `darwin` + `arm64` using the
     - small structures in GPRs,
     - homogeneous floating-point aggregates (HFA) in FPRs,
     - large structures by reference and sret returns,
-    - stack arguments and variadic calls.
+    - stack arguments and variadic calls/definitions.
+  - QBE extensions: `env` arguments and thread-local storage on
+    `arm64_apple`.
 - Original QBE tests are included in `test/`. The supported subset is compiled
   and assembled on every `go test` run; execution tests are opt-in and
   resource-limited.
 
 Known unsupported features:
 
-- Variadic function definitions (`...` parameters, `vaarg`, `vastart`);
-  variadic calls such as `printf` are supported.
-- `env` arguments and thread-local storage.
-- Dark/opaque types and dynamic-size `alloc` (constant-size `alloc` works).
+- The upstream `dark.ssa` stress test (QBE itself skips it on
+  `arm64_apple`).
 - Non-Apple ARM64 and all non-ARM64 targets (the `arch/amd64` package is a
   stub).
 
@@ -91,7 +91,7 @@ explicit phi nodes. Use `analysis.Prepare(f)` instead of `analysis.SSA(f)`.
 
 ## Testing
 
-Default tests are safe: they compile 54 selected original QBE `.ssa` tests to
+Default tests are safe: they compile 58 selected original QBE `.ssa` tests to
 assembly and assemble them with `cc -c`, but do not execute generated
 binaries.
 
@@ -99,7 +99,7 @@ binaries.
 go test ./...
 ```
 
-Runtime tests are opt-in. They execute 53 generated binaries with a 3-second
+Runtime tests are opt-in. They execute 57 generated binaries with a 3-second
 timeout, a CPU limit, and capped output:
 
 ```sh
@@ -107,9 +107,8 @@ QBE_RUNTIME=1 go test ./test -run TestOriginalRuntime -v
 ```
 
 `queen.ssa` is compiled and assembled but intentionally excluded from the
-runtime set because it is too slow for the default runtime budget. Tests that
-use unsupported features (variadic function definitions, `env`, threads, dark
-types) are not part of the supported suite.
+runtime set because it is too slow for the default runtime budget. `dark.ssa`
+is excluded because upstream QBE skips it on `arm64_apple`.
 
 ## Comparison with C QBE
 
@@ -120,7 +119,8 @@ types) are not part of the supported suite.
 | Targets | AMD64, ARM64, RISC-V | ARM64 Apple (`arm64_apple`) |
 | Dependencies | libc | Go standard library |
 | Aggregate ABI | Full | Scalar/HFA/large structures and sret |
-| Variadic functions | Full | Calls supported; definitions not yet |
+| Variadic functions | Full | Calls and definitions (`vastart`/`vaarg`) |
+| TLS / env | Full | `arm64_apple` TLS and QBE `env` |
 
 ## Acknowledgements
 
