@@ -27,7 +27,8 @@ All notable changes to this project will be documented in this file.
 - Enabled the upstream `env`, `tls`, `vararg1`, and `vararg2` tests.
 - Compile-time benchmarks in `bench/`.
 - Test-only language frontend harness and a Brainfuck reference frontend under
-  `test/frontends/`, including a `bfc` command for terminal use.
+  `test/frontends/`, including a `bfc` command and a varied example corpus for
+  terminal use.
 
 ### Changed
 
