@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-04
+
 ### Added
 
 - Aggregate type parsing and layout, including nested types, arrays,
