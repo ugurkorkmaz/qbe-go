@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"runtime"
 
 	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
@@ -15,8 +16,12 @@ import (
 )
 
 func main() {
+	defaultTarget := "arm64"
+	if runtime.GOOS == "darwin" {
+		defaultTarget = "arm64_apple"
+	}
 	outPath := flag.String("o", "", "Output assembly file")
-	targetName := flag.String("t", "arm64", "Target architecture (arm64)")
+	targetName := flag.String("t", defaultTarget, "Target architecture (arm64, arm64_apple)")
 	flag.Parse()
 
 	if flag.NArg() == 0 {
@@ -33,9 +38,13 @@ func main() {
 	// 1. Parse SSA
 	p := parser.NewParser(string(input))
 	funcs := p.Parse()
+	if err := p.Err(); err != nil {
+		log.Fatalf("Parse error: %v", err)
+	}
+	data := p.GetData()
 
-	if len(funcs) == 0 {
-		log.Fatalf("No functions found in input")
+	if len(funcs) == 0 && len(data) == 0 {
+		log.Fatalf("No functions or data found in input")
 	}
 
 	// 2. Setup Target
@@ -62,8 +71,11 @@ func main() {
 
 	// 4. Compile Pipeline
 	globals := p.GetGlobals()
+	for _, d := range data {
+		target.EmitData(d)
+	}
 	for _, f := range funcs {
-		analysis.SSA(f)
+		analysis.Prepare(f)
 		target.Simplify(f)
 		opt.DCE(f)
 		opt.PhiElim(f)

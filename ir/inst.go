@@ -9,6 +9,11 @@ type Instruction struct {
 	Cls Class
 	To  Ref
 	Arg [3]Ref
+
+	// FuseCmp is a target hint: this comparison's only use is the block's
+	// conditional branch, so it can be emitted as a flag-setting compare
+	// immediately before the branch.
+	FuseCmp bool
 }
 
 // Phi node represents an SSA Phi function
@@ -29,6 +34,7 @@ type JumpType uint8
 
 const (
 	Jxxx JumpType = iota
+	Jret          // void return
 	Jretw
 	Jretl
 	Jrets

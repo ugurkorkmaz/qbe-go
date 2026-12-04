@@ -29,10 +29,10 @@ func TestSSAConstruction(t *testing.T) {
 
 	b.SetBlock(end)
 	// We want to see if SSA correctly inserts a Phi node for x here if we had reused a name.
-	// But in our builder, we usually create new temps. 
-	// Let's simulate name reuse by using the same original temp if possible, 
+	// But in our builder, we usually create new temps.
+	// Let's simulate name reuse by using the same original temp if possible,
 	// or just verify that the dominance frontier is correct.
-	
+
 	f := b.Build()
 	analysis.SSA(f)
 

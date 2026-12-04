@@ -24,6 +24,22 @@ import (
 //   - Insert Oload instructions before the use of a spilled temporary.
 //   - This effectively splits the live range of the spilled variable into tiny segments around uses/defs.
 func Spill(f *ir.Function, target arch.Target) {
+	// Reset slot assignments so repeated spill passes stay consistent.
+	for i := range f.Temps {
+		f.Temps[i].Slot = -1
+	}
+
+	// The ARM64 register allocator reserves x15-x17 for emitter scratch
+	// registers and x18/x29/x30 are not allocatable. Leave one extra GPR
+	// of headroom for ABI copies and address temporaries. FPRs v30/v31
+	// are emitter scratch registers.
+	const allocGPR = 16
+	const allocFPR = 24
+
+	// Values that are live across a call cannot stay in caller-saved
+	// registers. Spill them unconditionally so the call cannot clobber them.
+	markLiveAcrossCalls(f)
+
 	// We need 2 masks: GPR and FPR
 	masks := [2]util.BitSet{
 		util.NewBitSet(f.NTmp),
@@ -37,6 +53,11 @@ func Spill(f *ir.Function, target arch.Target) {
 		}
 	}
 
+	// The register allocator pre-assigns registers to values that are
+	// live-out of a block but not live-in. Ensure that live-in values plus
+	// those pre-assigned live-out values still fit in the register file.
+	spillBoundaryPressure(f, masks, [2]int{allocGPR, allocFPR})
+
 	// Process blocks in RPO backwards
 	for i := len(f.Blocks) - 1; i >= 0; i-- {
 		b := f.Blocks[i]
@@ -46,8 +67,8 @@ func Spill(f *ir.Function, target arch.Target) {
 		live.Copy(b.Out)
 
 		// Limit the initial live set
-		limit(f, live, masks[0], target.NGPR())
-		limit(f, live, masks[1], target.NFPR())
+		limit(f, live, masks[0], allocGPR)
+		limit(f, live, masks[1], allocFPR)
 
 		// b.Out is updated to reflect only register-assigned temps
 		b.Out.Copy(live)
@@ -69,22 +90,137 @@ func Spill(f *ir.Function, target arch.Target) {
 			}
 
 			// After each instruction, we must ensure pressure is within limits
-			limit(f, live, masks[0], target.NGPR())
-			limit(f, live, masks[1], target.NFPR())
-
-			// Handle Oalloc instructions by assigning them a permanent slot
-			if ins.Op == ir.Oalloc4 || ins.Op == ir.Oalloc8 || ins.Op == ir.Oalloc16 {
-				if f.Temps[ins.To.Val].Slot == -1 {
-					f.Temps[ins.To.Val].Slot = int(f.NTmp) // Placeholder index for frame calculation
-				}
-			}
+			limit(f, live, masks[0], allocGPR)
+			limit(f, live, masks[1], allocFPR)
 		}
 
 		// b.In is updated
 		b.In.Copy(live)
 	}
 
+	// Assign a unique frame slot to every spilled temporary. Reusing Slots
+	// would make unrelated values overwrite each other.
+	nextSlot := 0
+	for i := range f.Temps {
+		if f.Temps[i].Slot != -1 {
+			f.Temps[i].Slot = nextSlot
+			nextSlot++
+		}
+	}
+
+	// Spilled temporaries no longer participate in register liveness; their
+	// reloaded copies are short-lived and confined to one block.
+	for i := range f.Temps {
+		if f.Temps[i].Slot == -1 {
+			continue
+		}
+		for _, b := range f.Blocks {
+			b.In.Clear(uint32(i))
+			b.Out.Clear(uint32(i))
+		}
+	}
+
 	rewriteSpills(f)
+	lowerAllocs(f)
+}
+
+// lowerAllocs turns constant-sized alloc instructions into frame-relative
+// address copies. Spill slots occupy the first part of the frame; alloc
+// blocks are laid out below them.
+func lowerAllocs(f *ir.Function) {
+	maxSlot := -1
+	for _, tmp := range f.Temps {
+		if tmp.Slot > maxSlot {
+			maxSlot = tmp.Slot
+		}
+	}
+	spillBytes := (maxSlot + 1) * 8
+	base := (spillBytes + 15) &^ 15
+	offset := 0
+
+	for _, b := range f.Blocks {
+		for i := range b.Ins {
+			ins := &b.Ins[i]
+			var align, size int
+			switch ins.Op {
+			case ir.Oalloc4:
+				align = 4
+			case ir.Oalloc8:
+				align = 8
+			case ir.Oalloc16:
+				align = 16
+			default:
+				continue
+			}
+			size = constantInt(f, ins.Arg[0])
+			if size <= 0 {
+				continue
+			}
+			offset = (offset + align - 1) &^ (align - 1)
+			slotSize := (size + align - 1) &^ (align - 1)
+			dist := base + offset + slotSize
+			*ins = ir.Instruction{
+				Op:  ir.Ocopy,
+				Cls: ir.Kl,
+				To:  ins.To,
+				Arg: [3]ir.Ref{{Kind: ir.RFrame, Val: uint32(dist)}},
+			}
+			offset += slotSize
+		}
+	}
+	f.FrameSize = base + offset
+}
+
+func constantInt(f *ir.Function, r ir.Ref) int {
+	switch r.Kind {
+	case ir.RCon:
+		if int(r.Val) < len(f.Constants) {
+			return int(f.Constants[r.Val].Val)
+		}
+	case ir.RInt:
+		return int(int32(r.Val))
+	}
+	return -1
+}
+
+// markLiveAcrossCalls marks every value whose live range crosses an Ocall.
+// Such values must be stored to the stack; caller-saved registers are not
+// preserved by the callee.
+func markLiveAcrossCalls(f *ir.Function) {
+	for _, b := range f.Blocks {
+		for callIdx := range b.Ins {
+			if b.Ins[callIdx].Op != ir.Ocall {
+				continue
+			}
+			usedAfter := make(map[uint32]bool)
+			for j := callIdx + 1; j < len(b.Ins); j++ {
+				for _, arg := range b.Ins[j].Arg {
+					if arg.IsTmp() {
+						usedAfter[arg.Val] = true
+					}
+				}
+			}
+			if b.Jmp.Arg.IsTmp() {
+				usedAfter[b.Jmp.Arg.Val] = true
+			}
+			for t := uint32(0); t < f.NTmp; t++ {
+				if b.Out.Has(t) {
+					usedAfter[t] = true
+				}
+			}
+			callTo := b.Ins[callIdx].To
+			for t := range usedAfter {
+				// The call result is defined by the call itself, so it is
+				// not live across the call.
+				if callTo.IsTmp() && t == callTo.Val {
+					continue
+				}
+				if int(t) < len(f.Temps) && f.Temps[t].Slot == -1 {
+					f.Temps[t].Slot = 0
+				}
+			}
+		}
+	}
 }
 
 func rewriteSpills(f *ir.Function) {
@@ -120,31 +256,19 @@ func rewriteSpills(f *ir.Function) {
 			// Add the (possibly modified) instruction
 			newIns = append(newIns, ins)
 
-			// 2. Store spilled result
+			// 2. Store spilled result. The defining instruction writes to a
+			// fresh short-lived temporary; that temporary is then stored.
 			if ins.To.IsTmp() && f.Temps[ins.To.Val].Slot != -1 {
-				// This definition is spilled. We must store it to stack.
-				// But wait, RA needs to allocate a register for this `ins.To` first.
-				// So we keep `ins.To` as/is (it will get a register), and then store that register.
-				// Wait, if we keep `ins.To` as the spilled Temp(X), RA will see Temp(X) and say "It's spilled! No register for you!". Panik.
-				// So we must REPLACE `ins.To` with a new short-lived Temp(Y).
-				// Ins: `Temp(Y) = ...`
-				// Store: `Store Temp(Y), Slot(X)`
-
 				origTmp := ins.To
+				cls := f.Temps[origTmp.Val].Cls
 				slot := f.Temps[origTmp.Val].Slot
-				newTmp := f.NewTmp("spill", f.Temps[origTmp.Val].Cls)
+				newTmp := f.NewTmp("spill", cls)
 				f.Temps[newTmp.Val].Slot = -1
 
-				// Update instruction to define new temp
-				// We need to modify 'ins' in 'newIns'. Since 'ins' is a copy range var,
-				// and we appended it to newIns, we need to modify the last element of newIns.
 				newIns[len(newIns)-1].To = newTmp
 
-				// Determine store opcode based on class/size?
-				// emit.go supports Ostorew, Ostorel, Ostores, Ostored.
-				// Let's pick based on Cls.
 				var storeOp ir.Opcode
-				switch f.Temps[origTmp.Val].Cls {
+				switch cls {
 				case ir.Kw:
 					storeOp = ir.Ostorew
 				case ir.Kl:
@@ -154,22 +278,77 @@ func rewriteSpills(f *ir.Function) {
 				case ir.Kd:
 					storeOp = ir.Ostored
 				default:
-					storeOp = ir.Ostorel // Fallback
+					storeOp = ir.Ostorel
 				}
 
 				storeIns := ir.Instruction{
 					Op:  storeOp,
-					Cls: ir.Kl, // Store opcode cls usually doesn't matter or is address cls
+					Cls: cls,
 					Arg: [3]ir.Ref{newTmp, ir.NewSlot(uint32(slot)), ir.Undef},
 				}
 				newIns = append(newIns, storeIns)
 			}
 		}
+
+		// Jump arguments are uses too. Reload a spilled condition/return
+		// value after the block body, immediately before the terminator.
+		if b.Jmp.Arg.IsTmp() && f.Temps[b.Jmp.Arg.Val].Slot != -1 {
+			cls := f.Temps[b.Jmp.Arg.Val].Cls
+			slot := f.Temps[b.Jmp.Arg.Val].Slot
+			newTmp := f.NewTmp("reload", cls)
+			f.Temps[newTmp.Val].Slot = -1
+			newIns = append(newIns, ir.Instruction{
+				Op:  ir.Oload,
+				Cls: cls,
+				To:  newTmp,
+				Arg: [3]ir.Ref{ir.NewSlot(uint32(slot)), ir.Undef, ir.Undef},
+			})
+			b.Jmp.Arg = newTmp
+		}
+
 		b.Ins = newIns
 	}
 }
 
+func spillBoundaryPressure(f *ir.Function, masks [2]util.BitSet, limits [2]int) {
+	for _, b := range f.Blocks {
+		for m := range masks {
+			in := util.NewBitSet(f.NTmp)
+			in.Copy(b.In)
+			in.Intersect(masks[m])
+
+			out := util.NewBitSet(f.NTmp)
+			out.Copy(b.Out)
+			out.Intersect(masks[m])
+			out.Diff(in)
+
+			excess := int(in.Count()) + int(out.Count()) - limits[m]
+			if excess <= 0 {
+				continue
+			}
+			for t := uint32(0); t < f.NTmp && excess > 0; t++ {
+				if !out.Has(t) {
+					continue
+				}
+				if f.Temps[t].Slot == -1 {
+					f.Temps[t].Slot = 0
+				}
+				out.Clear(t)
+				excess--
+			}
+		}
+	}
+}
+
 func limit(f *ir.Function, live, mask util.BitSet, k int) {
+	// Temporaries that are already assigned a stack slot do not consume
+	// registers anymore; their uses are reloaded by rewriteSpills.
+	for t := uint32(0); t < f.NTmp; t++ {
+		if f.Temps[t].Slot != -1 {
+			live.Clear(t)
+		}
+	}
+
 	inMask := util.NewBitSet(f.NTmp)
 	inMask.Copy(live)
 	inMask.Intersect(mask)

@@ -5,6 +5,18 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/util"
 )
 
+// Prepare rebuilds the standard analyses for IR that is already in SSA form
+// (for example, IR produced by the text parser with explicit phi nodes).
+// Unlike SSA, it does not rename temporaries or insert phis.
+func Prepare(f *ir.Function) {
+	FillPreds(f)
+	FillRPO(f)
+	FillDom(f)
+	FillFron(f)
+	Liveness(f)
+	FillUse(f)
+}
+
 // SSA performs the Static Single Assignment construction.
 func SSA(f *ir.Function) {
 	FillPreds(f)
@@ -17,6 +29,11 @@ func SSA(f *ir.Function) {
 	insertPhis(f)
 	rename(f)
 	FillUse(f)
+	// Renaming creates new temporaries, so all liveness information
+	// computed before insertPhis/rename is stale. Consumers such as DCE
+	// rely on b.In/b.Out being expressed in terms of the final SSA
+	// temporaries.
+	Liveness(f)
 }
 
 func FillUse(f *ir.Function) {

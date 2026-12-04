@@ -13,22 +13,22 @@ import (
 func TestRegAlloc(t *testing.T) {
 	b := builder.NewBuilder("ra")
 	b.Block("start")
-	
+
 	p1 := b.Param(ir.Kw, "a")
 	v1 := b.Add(ir.Kw, p1, b.Con(10))
 	v2 := b.Add(ir.Kw, v1, b.Con(20))
 	b.Ret(ir.Kw, v2)
-	
+
 	f := b.Build()
 	target := &arm64.ARM64Target{Apple: false}
-	
+
 	analysis.SSA(f)
 	codegen.Spill(f, target)
 	target.ABI0(f)
-	
+
 	ra := codegen.NewRegAllocator(f, target)
 	ra.Allocate()
-	
+
 	// Check if all used temporaries are now physical registers
 	for _, blk := range f.Blocks {
 		for _, ins := range blk.Ins {

@@ -1,6 +1,8 @@
 package codegen
 
 import (
+	"fmt"
+
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/util"
@@ -43,16 +45,24 @@ func (ra *RegAllocator) findGlobalLiveAcrossCalls() map[uint32]bool {
 	global := make(map[uint32]bool)
 	for _, b := range ra.F.Blocks {
 		for callIdx, ins := range b.Ins {
-			if ins.Op != ir.Ocall { continue }
+			if ins.Op != ir.Ocall {
+				continue
+			}
 			usedAfter := make(map[uint32]bool)
 			for j := callIdx + 1; j < len(b.Ins); j++ {
 				for n := 0; n < 3; n++ {
-					if b.Ins[j].Arg[n].IsTmp() { usedAfter[b.Ins[j].Arg[n].Val] = true }
+					if b.Ins[j].Arg[n].IsTmp() {
+						usedAfter[b.Ins[j].Arg[n].Val] = true
+					}
 				}
 			}
-			if b.Jmp.Arg.IsTmp() { usedAfter[b.Jmp.Arg.Val] = true }
+			if b.Jmp.Arg.IsTmp() {
+				usedAfter[b.Jmp.Arg.Val] = true
+			}
 			for t := uint32(0); t < ra.F.NTmp; t++ {
-				if b.Out.Has(t) { usedAfter[t] = true }
+				if b.Out.Has(t) {
+					usedAfter[t] = true
+				}
 			}
 			for t := range usedAfter {
 				global[t] = true
@@ -70,14 +80,19 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 	}
 	state.Live.Reset()
 
-	type remap struct { tid uint32; old, new int }
+	type remap struct {
+		tid      uint32
+		old, new int
+	}
 	var remaps []remap
 
 	// 1. Seed with GlobalTR for live-in temps
 	for t := uint32(0); t < ra.F.NTmp; t++ {
 		if b.In.Has(t) {
 			favReg := -1
-			if gr, found := ra.GlobalTR[t]; found { favReg = gr }
+			if gr, found := ra.GlobalTR[t]; found {
+				favReg = gr
+			}
 			reg := ra.assign(state, t, favReg, globalLiveAcrossCalls[t], -1)
 			if !dryRun && favReg != -1 && favReg != reg {
 				remaps = append(remaps, remap{t, favReg, reg})
@@ -89,7 +104,7 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 	// 2. Pre-assign live-out temps so we don't pick their registers for other uses
 	for t := uint32(0); t < ra.F.NTmp; t++ {
 		if b.Out.Has(t) && !b.In.Has(t) {
-			// This temp is defined in this block and live-out. 
+			// This temp is defined in this block and live-out.
 			// Check if we already have a suggestion for it from successors.
 			if favReg, found := ra.GlobalTR[t]; found {
 				if !state.Live.Has(uint32(favReg)) {
@@ -103,8 +118,12 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 	if b.Jmp.Type == ir.Jjnz && b.Jmp.Arg.IsTmp() {
 		tid := b.Jmp.Arg.Val
 		reg, ok := state.TtoR[tid]
-		if !ok { reg = ra.assign(state, tid, -1, globalLiveAcrossCalls[tid], -1) }
-		if !dryRun { b.Jmp.Arg = ir.PhysicalReg(reg) }
+		if !ok {
+			reg = ra.assign(state, tid, -1, globalLiveAcrossCalls[tid], -1)
+		}
+		if !dryRun {
+			b.Jmp.Arg = ir.PhysicalReg(reg)
+		}
 	}
 
 	for i := len(b.Ins) - 1; i >= 0; i-- {
@@ -112,15 +131,29 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 		if ins.To.IsTmp() {
 			tid := ins.To.Val
 			if reg, ok := state.TtoR[tid]; ok {
-				if !dryRun { ins.To = ir.PhysicalReg(reg) }
-				ra.freeReg(state, tid, reg)
+				if !dryRun {
+					ins.To = ir.PhysicalReg(reg)
+				}
+				// A loop-carried value can be both live-in and redefined
+				// in this block. Its incoming value is used before the
+				// definition, so the same register must stay reserved for
+				// the whole block.
+				if !b.In.Has(tid) {
+					ra.freeReg(state, tid, reg)
+				}
 			} else {
 				forbidden := ra.getForbidden(ins, state)
 				fav := -1
-				if ins.Op == ir.Ocopy && ins.Arg[0].Kind == ir.RReg { fav = int(ins.Arg[0].Val) }
+				if ins.Op == ir.Ocopy && ins.Arg[0].Kind == ir.RReg {
+					fav = int(ins.Arg[0].Val)
+				}
 				reg := ra.assign(state, tid, fav, globalLiveAcrossCalls[tid], forbidden)
-				if !dryRun { ins.To = ir.PhysicalReg(reg) }
-				ra.freeReg(state, tid, reg)
+				if !dryRun {
+					ins.To = ir.PhysicalReg(reg)
+				}
+				if !b.In.Has(tid) {
+					ra.freeReg(state, tid, reg)
+				}
 			}
 		} else if ins.To.Kind == ir.RReg {
 			ra.freeReg(state, 0, int(ins.To.Val))
@@ -132,10 +165,14 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 				reg, ok := state.TtoR[tid]
 				if !ok {
 					fav := -1
-					if ins.Op == ir.Ocopy && ins.To.Kind == ir.RReg { fav = int(ins.To.Val) }
+					if ins.Op == ir.Ocopy && ins.To.Kind == ir.RReg {
+						fav = int(ins.To.Val)
+					}
 					reg = ra.assign(state, tid, fav, globalLiveAcrossCalls[tid], -1)
 				}
-				if !dryRun { *arg = ir.PhysicalReg(reg) }
+				if !dryRun {
+					*arg = ir.PhysicalReg(reg)
+				}
 			} else if arg.Kind == ir.RReg {
 				ra.takeReg(state, 0, int(arg.Val))
 			}
@@ -154,7 +191,9 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 	}
 	for t := uint32(0); t < ra.F.NTmp; t++ {
 		if b.Out.Has(t) {
-			if reg, ok := state.TtoR[t]; ok { ra.GlobalTR[t] = reg }
+			if reg, ok := state.TtoR[t]; ok {
+				ra.GlobalTR[t] = reg
+			}
 		}
 	}
 }
@@ -162,8 +201,12 @@ func (ra *RegAllocator) allocBlock(b *ir.Block, globalLiveAcrossCalls map[uint32
 func (ra *RegAllocator) getForbidden(ins *ir.Instruction, state *RegState) int {
 	for n := 0; n < 3; n++ {
 		if ins.Arg[n].IsTmp() {
-			if r, ok := state.TtoR[ins.Arg[n].Val]; ok { return r }
-		} else if ins.Arg[n].Kind == ir.RReg { return int(ins.Arg[n].Val) }
+			if r, ok := state.TtoR[ins.Arg[n].Val]; ok {
+				return r
+			}
+		} else if ins.Arg[n].Kind == ir.RReg {
+			return int(ins.Arg[n].Val)
+		}
 	}
 	return -1
 }
@@ -172,10 +215,24 @@ func (ra *RegAllocator) assign(state *RegState, tid uint32, fav int, calleeSaved
 	cls := ra.F.Temps[tid].Cls
 	var regs []int
 	if cls.IsFloat() {
-		for r := 0; r < 32; r++ { regs = append(regs, ra.Target.FPR0()+r) }
+		// v8-v15 are callee-saved; prefer them so values live across calls
+		// survive. v30/v31 are emitter scratch registers.
+		fpr0 := ra.Target.FPR0()
+		for r := 8; r <= 15; r++ {
+			regs = append(regs, fpr0+r)
+		}
+		for r := 0; r <= 7; r++ {
+			regs = append(regs, fpr0+r)
+		}
+		for r := 16; r <= 29; r++ {
+			regs = append(regs, fpr0+r)
+		}
 	} else {
-		// Priority: Callee-saved (19-28), then General (8-15), then Args (0-7)
-		regs = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7}
+		// Priority: callee-saved (x19-x28), then caller-saved x8-x14,
+		// then argument registers x0-x7. x15-x17 are emitter scratch
+		// registers, x18 is reserved by the platform ABI, and x29/x30
+		// are the frame pointer and link register.
+		regs = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 8, 9, 10, 11, 12, 13, 14, 0, 1, 2, 3, 4, 5, 6, 7}
 	}
 	if fav != -1 && fav != forbidden && !state.Live.Has(uint32(fav)) {
 		return ra.takeReg(state, tid, fav)
@@ -185,7 +242,7 @@ func (ra *RegAllocator) assign(state *RegState, tid uint32, fav int, calleeSaved
 			return ra.takeReg(state, tid, r)
 		}
 	}
-	panic("Register pressure too high!")
+	panic(fmt.Sprintf("Register pressure too high! tid=%d cls=%v live=%d regs=%v", tid, cls, state.Live.Count(), regs))
 }
 
 func (ra *RegAllocator) takeReg(state *RegState, tid uint32, reg int) int {
@@ -194,14 +251,19 @@ func (ra *RegAllocator) takeReg(state *RegState, tid uint32, reg int) int {
 	state.Live.Set(uint32(reg))
 	if tid != 0 {
 		ra.GlobalTR[tid] = reg
-		if reg >= 19 && reg <= 28 { ra.recordCalleeSaved(reg) }
+		fpr0 := ra.Target.FPR0()
+		if (reg >= 19 && reg <= 28) || (reg >= fpr0+8 && reg <= fpr0+15) {
+			ra.recordCalleeSaved(reg)
+		}
 	}
 	return reg
 }
 
 func (ra *RegAllocator) recordCalleeSaved(reg int) {
 	for _, r := range ra.F.CalleeSaved {
-		if r == reg { return }
+		if r == reg {
+			return
+		}
 	}
 	ra.F.CalleeSaved = append(ra.F.CalleeSaved, reg)
 }

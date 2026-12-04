@@ -33,6 +33,9 @@ func (b *Builder) Block(name string) *ir.Block {
 
 func (b *Builder) SetBlock(blk *ir.Block) { b.cur = blk }
 
+// CurBlock returns the block currently being emitted into.
+func (b *Builder) CurBlock() *ir.Block { return b.cur }
+
 func (b *Builder) Tmp(name string, cls ir.Class) ir.Ref {
 	return b.Func.NewTmp(name, cls)
 }
@@ -189,6 +192,11 @@ func (b *Builder) Ret(cls ir.Class, arg ir.Ref) {
 		jtype = ir.Jretw
 	}
 	b.cur.Jmp = ir.Jump{Type: jtype, Arg: arg}
+}
+
+// RetVoid terminates the current block with a void return.
+func (b *Builder) RetVoid() {
+	b.cur.Jmp = ir.Jump{Type: ir.Jret, Arg: ir.Undef}
 }
 
 func (b *Builder) Param(cls ir.Class, name string) ir.Ref {

@@ -15,7 +15,7 @@ func (t *ARM64Target) Simplify(f *ir.Function) {
 				for n := 0; n < 2; n++ {
 					arg := ins.Arg[n]
 					other := ins.Arg[1-n]
-					
+
 					if !arg.IsTmp() || !other.IsTmp() {
 						continue
 					}
@@ -23,7 +23,7 @@ func (t *ARM64Target) Simplify(f *ir.Function) {
 					def := f.Temps[arg.Val].Def
 					if def != nil && def.Op == ir.Omul && def.Cls == ins.Cls {
 						a, b_op := def.Arg[0], def.Arg[1]
-						
+
 						if a.IsTmp() && b_op.IsTmp() && f.Temps[arg.Val].NUse == 1 {
 							ins.Op = ir.Omadd
 							ins.Arg[0] = a

@@ -20,14 +20,14 @@ func TestLiveness(t *testing.T) {
 	b.SetBlock(end)
 	v2 := b.Add(ir.Kw, v1, b.Con(3))
 	b.Ret(ir.Kw, v2)
-	
+
 	f := b.Build()
 	// analysis.SSA(f) // SKIP SSA
 	analysis.Liveness(f)
-	
+
 	startBlk := f.Blocks[0]
 	endBlk := f.Blocks[1]
-	
+
 	if !startBlk.Out.Has(v1.Val) {
 		t.Errorf("v1 (%d) should be live-out of start block", v1.Val)
 	}

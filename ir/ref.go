@@ -6,15 +6,18 @@ import "fmt"
 type RefKind uint8
 
 const (
-	RTmp  RefKind = 0 // Temporary (SSA variable)
-	RCon  RefKind = 1 // Constant
-	RInt  RefKind = 2 // Immediate integer
-	RType RefKind = 3 // Type reference
-	RSlot RefKind = 4 // Stack slot
-	RCall RefKind = 5 // Call descriptor
-	RMem  RefKind = 6 // Memory address
-	RReg  RefKind = 7 // Physical register
-	RSym  RefKind = 8 // Global symbol
+	RTmp   RefKind = 0  // Temporary (SSA variable)
+	RCon   RefKind = 1  // Constant
+	RInt   RefKind = 2  // Immediate integer
+	RType  RefKind = 3  // Type reference
+	RSlot  RefKind = 4  // Stack slot
+	RCall  RefKind = 5  // Call descriptor
+	RMem   RefKind = 6  // Memory address
+	RReg   RefKind = 7  // Physical register
+	RSym   RefKind = 8  // Global symbol
+	RArg   RefKind = 9  // Incoming stack argument (byte offset from first stack arg)
+	RUndef RefKind = 10 // Undefined value
+	RFrame RefKind = 11 // Frame-relative address (distance below x29)
 )
 
 // Ref is a packed reference to a value in QBE.
@@ -24,12 +27,12 @@ type Ref struct {
 }
 
 var (
-	Undef = Ref{Kind: RCon, Val: 0}
+	Undef = Ref{Kind: RUndef}
 	ConZ  = Ref{Kind: RCon, Val: 1}
 )
 
 func (r Ref) IsUndef() bool {
-	return r.Kind == RCon && r.Val == 0
+	return r.Kind == RUndef
 }
 
 func (r Ref) IsTmp() bool {
@@ -55,6 +58,12 @@ func (r Ref) String() string {
 		return fmt.Sprintf("s%d", r.Val)
 	case RReg:
 		return fmt.Sprintf("r%d", r.Val)
+	case RArg:
+		return fmt.Sprintf("arg%d", r.Val)
+	case RUndef:
+		return "undef"
+	case RFrame:
+		return fmt.Sprintf("frame%d", r.Val)
 	default:
 		return fmt.Sprintf("r%d:%d", r.Kind, r.Val)
 	}

@@ -1,114 +1,125 @@
 # QBE-Go
 
-**QBE-Go** is a pure Go implementation of the [QBE Compiler Backend](https://c9x.me/compile/). 
-It provides a lightweight, fast, and modular compiler backend designed primarily for the **Sand Programming Language**.
+**QBE-Go** is a pure Go implementation of the [QBE Compiler Backend](https://c9x.me/compile/).
+It is designed as a lightweight, hackable compiler backend with no C dependencies.
 
-Unlike LLVM or GCC, QBE aims for simplicity (70% of the performance with 10% of the code size). This port brings that philosophy to the Go ecosystem, enabling easy integration with Go-based compilers without CGO dependencies.
+The current focus is **Apple Silicon**: `darwin` + `arm64` using the
+`arm64_apple` target. Other targets are not supported yet.
 
-## Key Features
+## Status
 
-- **Pure Go**: No C dependencies. Easy to hack, easy to cross-compile.
-- **ARM64 Support**: Fully optimized backend for Apple Silicon (M1/M2/M3) and other ARM64 platforms.
-  - Implements the complete procedure call standard (AAPCS64), including HFA (Homogeneous Floating-point Aggregates).
-- **Advanced Code Generation**:
-  - **Register Allocation**: Linear Scan allocator with **Copy Coalescing** and **Register Hinting**.
-  - **Instruction Selection**: Generates native ARM64 instructions including `madd` candidates (future).
-  - **Stack Management**: Safe and ABI-compliant stack frame setup/teardown.
-- **Optimizations**:
-  - **SSA-Based Analysis**: Dominator Tree, Dominance Frontiers, Phi placement.
-  - **DCE (Dead Code Elimination)**: Aggressive iterative dead code removal.
-  - **GVN (Global Value Numbering)**: Value deduction and redundancy elimination.
-- **Builder API**: A fluent Go API to construct IR programmatically.
+- Pure Go, no CGO.
+- Complete-looking ARM64 pipeline for the supported subset:
+  - `.ssa` text parser (functions, data, phis, fallthrough blocks, float
+    literals, constants, calls, memory operations, `alloc` with constant size).
+  - CFG/dominator/liveness/SSA analyses.
+  - DCE, phi elimination, madd/msub fusion.
+  - Register allocation, stack spilling, callee-saved GPR/FPR handling.
+  - AAPCS64-style scalar argument passing, including stack arguments.
+- Original QBE tests are included in `test/`. The supported subset is compiled
+  and assembled on every `go test` run; execution tests are opt-in and
+  resource-limited.
+
+Known unsupported features:
+
+- Aggregate/struct/HFA arguments and returns.
+- Variadic functions (`...`, `vaarg`, `vastart`).
+- `env` arguments, thread-local storage, `blit`, and dynamic-size `alloc`.
+- Non-Apple ARM64 and all non-ARM64 targets (the `arch/amd64` package is a
+  stub).
 
 ## Architecture
 
 The project is structured as a library:
-- **`ir`**: Intermediate Representation definitions (Instructions, Blocks, Types).
+
+- **`ir`**: Intermediate representation definitions.
 - **`builder`**: Fluent API for generating IR.
-- **`analysis`**: SSA construction, Liveness analysis, Control Flow Graph (CFG).
-- **`opt`**: Optimization passes (DCE, GVN, etc.).
-- **`codegen`**: Register allocation, Spill handling, Stack layout.
-- **`arch`**: Architecture-specific implementations (currently `arm64`).
+- **`parser`**: `.ssa` text frontend.
+- **`analysis`**: CFG, dominance, liveness, SSA construction.
+- **`opt`**: Optimization passes (DCE, phi elimination, GVN, etc.).
+- **`codegen`**: Register allocation, spilling, frame layout.
+- **`arch`**: Target implementations; `arch/arm64` is the supported backend.
 
-## Usage Example
+## CLI Usage
 
-```go
-package main
+```sh
+go build -o qbe-go .
+./qbe-go -o out.s input.ssa
+cc out.s -o program
+```
 
-import (
-	"log"
-	
-	"github.com/ugurkorkmaz/qbe-go/analysis"
-	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
-	"github.com/ugurkorkmaz/qbe-go/builder"
-	"github.com/ugurkorkmaz/qbe-go/codegen"
-	"github.com/ugurkorkmaz/qbe-go/ir"
-    "github.com/ugurkorkmaz/qbe-go/opt"
-)
+On macOS the default target is `arm64_apple`; use `-t arm64` for the
+non-Apple ABI. The generated assembly expects the Apple naming convention
+when `-t arm64_apple` is used.
 
-func main() {
-	// 1. Build IR using the Builder API
-	b := builder.NewBuilder("add")
-	b.Block("start")
-	p1 := b.Param(ir.Kw, "a") // 32-bit integer
-	p2 := b.Param(ir.Kw, "b")
-	res := b.Add(ir.Kw, p1, p2)
-	b.Ret(ir.Kw, res)
-	f := b.Build()
-    f.Exported = true
+Example input:
 
-	// 2. Select Target (ARM64 Apple Silicon)
-	target := &arm64.ARM64Target{Apple: true}
-
-	// 3. Compile Pipeline
-	analysis.SSA(f)            // Construct SSA
-    opt.DCE(f)                 // Dead Code Elimination
-	codegen.Spill(f, target)   // Handle register pressure
-	target.ABI0(f)             // Lower to ABI (Argument passing)
-	codegen.NewRegAllocator(f, target).Allocate()
-
-	// 4. Emit Assembly
-    // Pass global symbol names to resolve inter-module references
-    globals := []string{"_add"}
-	if err := target.Emit(f, globals); err != nil {
-		log.Fatal(err)
-	}
+```qbe
+export function w $add(w %a, w %b) {
+@start
+	%c =w add %a, %b
+	ret %c
 }
 ```
 
-## Comparisons with C QBE
+## Library Usage
 
-We strive for bit-perfect logical equivalence with the original QBE.
+For IR created with the builder, run the SSA construction pass:
+
+```go
+target := &arm64.ARM64Target{Apple: true}
+analysis.SSA(f)
+target.Simplify(f)
+opt.DCE(f)
+opt.PhiElim(f)
+codegen.Spill(f, target)
+target.ABI0(f)
+codegen.NewRegAllocator(f, target).Allocate()
+if err := target.Emit(f, globals); err != nil {
+	log.Fatal(err)
+}
+```
+
+For text parsed with `parser`, the input is already SSA and may contain
+explicit phi nodes. Use `analysis.Prepare(f)` instead of `analysis.SSA(f)`.
+
+## Testing
+
+Default tests are safe: they compile the selected original QBE `.ssa` tests to
+assembly and assemble them with `cc -c`, but do not execute generated
+binaries.
+
+```sh
+go test ./...
+```
+
+Runtime tests are opt-in. They execute generated binaries with a 3-second
+timeout, a CPU limit, and capped output:
+
+```sh
+QBE_RUNTIME=1 go test ./test -run TestOriginalRuntime -v
+```
+
+`queen.ssa` is compiled and assembled but intentionally excluded from the
+runtime set because it is too slow for the default runtime budget. Tests that
+use unsupported features (aggregates, varargs, `env`, threads, `blit`) are not
+part of the supported suite.
+
+## Comparison with C QBE
 
 | Feature | Original QBE (C) | QBE-Go |
 |---------|------------------|--------|
-| **Language** | C99 | Go 1.20+ |
-| **Input** | `.ssa` text file | Go Builder API (Text parser planned) |
-| **Backend** | AMD64, ARM64, RISC-V | ARM64 (Apple Optimized) |
-| **Dependencies** | None (libc) | None (Go stdlib) |
-| **Safety** | Manual memory mgmt | Garbage Collected |
-
-For a simple `add` function, QBE-Go calls generate clean assembly identical to hand-written code:
-
-```asm
-_add:
-       stp x29, x30, [sp, #-16]!
-       mov x29, sp
-       add w0, w0, w1
-       mov sp, x29
-       ldp x29, x30, [sp], #16
-       ret
-```
-
-## Roadmap
-
-- [ ] **Text Parser**: A full parser for `.ssa` text files to allow standalone usage like the original tool.
-- [ ] **WebAssembly (Wasm) Backend**: To run Sand/QBE-Go in the browser.
-- [ ] **AMD64 (x86_64) Target**: Porting existing AMD64 logic from C.
-- [ ] **Polishing**: More peephole optimizations (e.g., `madd` instruction fusion).
+| Language | C99 | Go |
+| Input | `.ssa` text | `.ssa` text + Builder API |
+| Targets | AMD64, ARM64, RISC-V | ARM64 Apple (`arm64_apple`) |
+| Dependencies | libc | Go standard library |
+| Aggregate ABI | Full | Not yet implemented |
+| Variadic functions | Full | Not yet implemented |
 
 ## Acknowledgements
 
-Huge thanks to **Quentin Carbonneaux** for creating the original [QBE](https://c9x.me/compile/). His design proves that compilers don't have to be black magic or millions of lines of code.
+Huge thanks to **Quentin Carbonneaux** for creating the original
+[QBE](https://c9x.me/compile/). Its design remains a model of compact,
+hackable compiler engineering.
 
-This project is a tribute to that elegance.
+The project is licensed under the Apache 2.0 License; see `LICENSE`.
