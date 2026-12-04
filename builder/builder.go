@@ -11,7 +11,7 @@ type Builder struct {
 }
 
 func NewBuilder(name string) *Builder {
-	f := &ir.Function{Name: name, NTmp: 64} // Reserve 0-63 for physical regs
+	f := &ir.Function{Name: name, NTmp: 64, RetTy: -1} // Reserve 0-63 for physical regs
 	// Pre-allocate Temps for physicals
 	f.Temps = make([]ir.Temporary, 64)
 	for i := range f.Temps {
@@ -197,6 +197,12 @@ func (b *Builder) Ret(cls ir.Class, arg ir.Ref) {
 // RetVoid terminates the current block with a void return.
 func (b *Builder) RetVoid() {
 	b.cur.Jmp = ir.Jump{Type: ir.Jret, Arg: ir.Undef}
+}
+
+// RetAgg terminates the current block with an aggregate return. The
+// argument is a pointer to the aggregate value in memory.
+func (b *Builder) RetAgg(arg ir.Ref) {
+	b.cur.Jmp = ir.Jump{Type: ir.Jretc, Arg: arg}
 }
 
 func (b *Builder) Param(cls ir.Class, name string) ir.Ref {

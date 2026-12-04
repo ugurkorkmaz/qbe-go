@@ -6,9 +6,15 @@ func (ins Instruction) HasSideEffects() bool {
 	switch ins.Op {
 	case Ostoreb, Ostoreh, Ostorew, Ostorel, Ostores, Ostored:
 		return true
+	// Parameters must survive DCE so ABI classification still sees every
+	// declared parameter in order.
+	case Opar, Oparc:
+		return true
 	case Ocall:
 		return true
-	case Oarg, Oargc:
+	case Oarg, Oargc, Oargv:
+		return true
+	case Oblit:
 		return true
 	case Ovastart, Ovaarg:
 		return true

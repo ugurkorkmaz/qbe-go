@@ -24,8 +24,10 @@ type Parser struct {
 	tok   Token
 
 	// Global state
-	globals map[string]uint32
-	data    []*ir.Data
+	globals   map[string]uint32
+	data      []*ir.Data
+	types     []ir.Type
+	typeNames map[string]uint32
 
 	// State for current function
 	builder    *builder.Builder
@@ -34,6 +36,7 @@ type Parser struct {
 	params     []pendingParam
 	paramsDone bool
 	retCls     ir.Class
+	retTy      int
 	retVoid    bool
 
 	err error
@@ -41,15 +44,17 @@ type Parser struct {
 
 type pendingParam struct {
 	cls  ir.Class
+	typ  int
 	name string
 }
 
 func NewParser(input string) *Parser {
 	p := &Parser{
-		lexer:   NewLexer(input),
-		globals: make(map[string]uint32),
-		locals:  make(map[string]ir.Ref),
-		blocks:  make(map[string]*ir.Block),
+		lexer:     NewLexer(input),
+		globals:   make(map[string]uint32),
+		typeNames: make(map[string]uint32),
+		locals:    make(map[string]ir.Ref),
+		blocks:    make(map[string]*ir.Block),
 	}
 	p.tok = p.lexer.Lex()
 	return p
@@ -108,10 +113,13 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 		case TokData:
 			p.parseData(false)
 		case TokType:
-			p.skipType()
+			p.parseTypeDef()
 		default:
 			p.failf("unexpected top-level token %v (%q)", p.tok.Kind, p.tok.Val)
 		}
+	}
+	for _, f := range funcs {
+		f.Types = append([]ir.Type(nil), p.types...)
 	}
 	return funcs
 }
@@ -144,7 +152,10 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 	p.expect(TokFunction)
 
 	retCls := ir.Kx
-	if p.tok.Kind == TokIdent && isClass(p.tok.Val) {
+	retTy := -1
+	if p.tok.Kind == TokColon {
+		retTy = p.parseTypeRef()
+	} else if p.tok.Kind == TokIdent && isClass(p.tok.Val) {
 		retCls = p.parseClass()
 	}
 
@@ -153,20 +164,28 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 
 	p.builder = builder.NewBuilder(nameTok.Val)
 	p.builder.Func.RetCls = retCls
-	p.builder.Func.RetVoid = retCls == ir.Kx
+	p.builder.Func.RetTy = retTy
+	p.builder.Func.RetVoid = retCls == ir.Kx && retTy < 0
 	p.locals = make(map[string]ir.Ref)
 	p.blocks = make(map[string]*ir.Block)
 	p.params = nil
 	p.paramsDone = false
 	p.retCls = retCls
-	p.retVoid = retCls == ir.Kx
+	p.retTy = retTy
+	p.retVoid = retCls == ir.Kx && retTy < 0
 
 	p.expect(TokLParen)
 	for p.tok.Kind != TokRParen {
-		pcls := p.parseClass()
-		pname := p.tok.Val
+		pp := pendingParam{typ: -1}
+		if p.tok.Kind == TokColon {
+			pp.typ = p.parseTypeRef()
+			pp.cls = ir.Kl
+		} else {
+			pp.cls = p.parseClass()
+		}
+		pp.name = p.tok.Val
 		p.expect(TokLocal)
-		p.params = append(p.params, pendingParam{pcls, pname})
+		p.params = append(p.params, pp)
 		if p.tok.Kind == TokComma {
 			p.next()
 		}
@@ -189,7 +208,8 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 	f := p.builder.Build()
 	f.Exported = exported
 	f.RetCls = retCls
-	f.RetVoid = retCls == ir.Kx
+	f.RetTy = retTy
+	f.RetVoid = retCls == ir.Kx && retTy < 0
 	return f
 }
 
@@ -238,7 +258,14 @@ func (p *Parser) parseBlock() {
 
 	if !p.paramsDone {
 		for _, pp := range p.params {
-			ref := p.builder.Param(pp.cls, pp.name)
+			var ref ir.Ref
+			if pp.typ >= 0 {
+				ref = p.builder.Tmp(pp.name, ir.Kl)
+				p.builder.Ins(ir.Oparc, ir.Kl, ref,
+					ir.Ref{Kind: ir.RType, Val: uint32(pp.typ)}, ir.Undef, ir.Undef)
+			} else {
+				ref = p.builder.Param(pp.cls, pp.name)
+			}
 			p.locals[pp.name] = ref
 		}
 		p.paramsDone = true
@@ -276,18 +303,32 @@ func (p *Parser) parseInstruction() {
 		targetName := p.tok.Val
 		p.next()
 		p.expect(TokEqual)
-		cls := p.parseClass()
+
+		cls := ir.Kx
+		aggTy := -1
+		if p.tok.Kind == TokColon {
+			aggTy = p.parseTypeRef()
+			cls = ir.Kl
+		} else {
+			cls = p.parseClass()
+		}
 
 		opName := p.tok.Val
 		p.expect(TokIdent)
 
 		switch opName {
 		case "phi":
+			if aggTy >= 0 {
+				p.failf("phi cannot produce an aggregate")
+			}
 			p.parsePhi(targetName, cls)
 			return
 		case "call":
-			p.parseCall(targetName, cls)
+			p.parseCall(targetName, cls, aggTy)
 			return
+		}
+		if aggTy >= 0 {
+			p.failf("aggregate result is only valid for call")
 		}
 
 		op, ok := lookupOp(opName)
@@ -309,6 +350,16 @@ func (p *Parser) parseInstruction() {
 
 	if p.tok.Kind == TokRet {
 		p.next()
+		if p.retTy >= 0 {
+			if p.tok.Kind != TokLocal && p.tok.Kind != TokGlobal && p.tok.Kind != TokNumber &&
+				!(p.tok.Kind == TokIdent && p.tok.Val == "undef") {
+				p.failf("aggregate function must return a pointer")
+			}
+			ref := p.parseRef()
+			p.currentBlock()
+			p.builder.RetAgg(ref)
+			return
+		}
 		if p.tok.Kind == TokLocal || p.tok.Kind == TokGlobal || p.tok.Kind == TokNumber ||
 			(p.tok.Kind == TokIdent && p.tok.Val == "undef") {
 			if p.retVoid {
@@ -335,7 +386,7 @@ func (p *Parser) parseInstruction() {
 	switch opName {
 	case "call":
 		p.next()
-		p.parseCall("", ir.Kx)
+		p.parseCall("", ir.Kx, -1)
 		return
 	case "jmp":
 		p.next()
@@ -365,6 +416,15 @@ func (p *Parser) parseInstruction() {
 		}
 		p.currentBlock()
 		p.builder.Ins(op, ir.Kx, ir.Undef, args[0], args[1], ir.Undef)
+		return
+	case "blit":
+		p.next()
+		args := p.parseArgs()
+		if len(args) != 3 {
+			p.failf("blit expects 3 arguments")
+		}
+		p.currentBlock()
+		p.builder.Ins(ir.Oblit, ir.Kx, ir.Undef, args[0], args[1], args[2])
 		return
 	}
 
@@ -412,12 +472,33 @@ func (p *Parser) parsePhi(targetName string, cls ir.Class) {
 	})
 }
 
-func (p *Parser) parseCall(targetName string, cls ir.Class) {
+func (p *Parser) parseCall(targetName string, cls ir.Class, aggTy int) {
 	p.currentBlock()
 	target := p.parseRef()
 	p.expect(TokLParen)
 
 	for p.tok.Kind != TokRParen {
+		if p.tok.Kind == TokIdent && p.tok.Val == "..." {
+			p.next()
+			p.builder.Ins(ir.Oargv, ir.Kx, ir.Undef, ir.Undef, ir.Undef, ir.Undef)
+			if p.tok.Kind == TokComma {
+				p.next()
+			}
+			continue
+		}
+		if p.tok.Kind == TokColon {
+			ty := p.parseTypeRef()
+			arg := p.parseRef()
+			p.builder.Ins(ir.Oargc, ir.Kl, ir.Undef,
+				ir.Ref{Kind: ir.RType, Val: uint32(ty)}, arg, ir.Undef)
+			if p.tok.Kind == TokComma {
+				p.next()
+			} else if p.tok.Kind != TokRParen {
+				p.failf("expected ',' or ')' in call arguments")
+			}
+			continue
+		}
+
 		argCls := ir.Kx
 		if p.tok.Kind == TokIdent && isClass(p.tok.Val) {
 			argCls = p.parseClass()
@@ -436,12 +517,17 @@ func (p *Parser) parseCall(targetName string, cls ir.Class) {
 	p.expect(TokRParen)
 
 	p.currentBlock()
+	aggArg := ir.Undef
+	if aggTy >= 0 {
+		aggArg = ir.Ref{Kind: ir.RType, Val: uint32(aggTy)}
+		cls = ir.Kl
+	}
 	if targetName != "" {
 		result := p.localOrCreate(targetName, cls)
-		p.builder.Ins(ir.Ocall, cls, result, target, ir.Undef, ir.Undef)
+		p.builder.Ins(ir.Ocall, cls, result, target, aggArg, ir.Undef)
 		p.locals[targetName] = result
 	} else {
-		p.builder.Ins(ir.Ocall, ir.Kx, ir.Undef, target, ir.Undef, ir.Undef)
+		p.builder.Ins(ir.Ocall, ir.Kx, ir.Undef, target, aggArg, ir.Undef)
 	}
 }
 
@@ -553,30 +639,176 @@ func (p *Parser) getOrCreateBlock(name string) *ir.Block {
 	return b
 }
 
-func (p *Parser) skipType() {
-	p.next()
-	for p.tok.Kind != TokLBrace && p.tok.Kind != TokEOF {
+func (p *Parser) parseTypeDef() {
+	p.expect(TokType)
+	p.expect(TokColon)
+	name := p.tok.Val
+	p.expect(TokIdent)
+	p.expect(TokEqual)
+
+	var explicitAlign uint
+	if p.tok.Kind == TokIdent && p.tok.Val == "align" {
 		p.next()
+		explicitAlign = uint(p.parseUint())
 	}
-	if p.tok.Kind == TokEOF {
-		p.failf("unexpected end of file in type definition")
+
+	ty := ir.Type{Name: name, Align: explicitAlign}
+	p.parseTypeBody(&ty)
+
+	idx := len(p.types)
+	p.types = append(p.types, ty)
+	p.typeNames[name] = uint32(idx)
+	p.layoutType(idx)
+}
+
+func (p *Parser) parseTypeRef() int {
+	p.expect(TokColon)
+	name := p.tok.Val
+	p.expect(TokIdent)
+	idx, ok := p.typeNames[name]
+	if !ok {
+		p.failf("unknown type :%s", name)
 	}
-	depth := 0
-	for {
-		switch p.tok.Kind {
-		case TokLBrace:
-			depth++
-		case TokRBrace:
-			depth--
-			if depth == 0 {
-				p.next()
-				return
-			}
-		case TokEOF:
+	return int(idx)
+}
+
+func (p *Parser) parseTypeBody(ty *ir.Type) {
+	p.expect(TokLBrace)
+	for p.tok.Kind != TokRBrace {
+		if p.tok.Kind == TokEOF {
 			p.failf("unexpected end of file in type definition")
 		}
-		p.next()
+
+		var f ir.Field
+		switch p.tok.Kind {
+		case TokLBrace:
+			f.Type = ir.FTyp
+			f.Len = uint64(p.parseAnonType())
+			f.Count = p.parseOptionalCount()
+		case TokColon:
+			f.Type = ir.FTyp
+			f.Len = uint64(p.parseTypeRef())
+			f.Count = p.parseOptionalCount()
+		case TokIdent:
+			name := p.tok.Val
+			p.next()
+			var kind ir.FieldKind
+			switch name {
+			case "b":
+				kind = ir.Fb
+			case "h":
+				kind = ir.Fh
+			case "w":
+				kind = ir.Fw
+			case "l":
+				kind = ir.Fl
+			case "s":
+				kind = ir.Fs
+			case "d":
+				kind = ir.Fd
+			default:
+				p.failf("unknown field type %q", name)
+			}
+			f.Type = kind
+			f.Count = p.parseOptionalCount()
+			f.Len = f.Count
+		case TokNumber:
+			// QBE uses "{ 0 }" as an opaque/dark type marker.
+			n := p.parseUint()
+			if n != 0 {
+				p.failf("unexpected number in type body")
+			}
+			ty.IsDark = true
+			if p.tok.Kind == TokComma {
+				p.next()
+			}
+			continue
+		default:
+			p.failf("unexpected token in type body: %v (%q)", p.tok.Kind, p.tok.Val)
+		}
+		if f.Count == 0 {
+			f.Count = 1
+		}
+		ty.Fields = append(ty.Fields, f)
+		if p.tok.Kind == TokComma {
+			p.next()
+		}
 	}
+	p.expect(TokRBrace)
+}
+
+func (p *Parser) parseAnonType() int {
+	idx := len(p.types)
+	p.types = append(p.types, ir.Type{})
+	var ty ir.Type
+	p.parseTypeBody(&ty)
+	p.types[idx] = ty
+	p.layoutType(idx)
+	return idx
+}
+
+func (p *Parser) parseOptionalCount() uint64 {
+	if p.tok.Kind == TokNumber {
+		return p.parseUint()
+	}
+	return 1
+}
+
+func (p *Parser) parseUint() uint64 {
+	val, err := strconv.ParseUint(p.tok.Val, 0, 64)
+	if err != nil {
+		p.failf("invalid number %q", p.tok.Val)
+	}
+	p.next()
+	return val
+}
+
+func fieldSizeAlign(f *ir.Field, types []ir.Type) (uint64, uint) {
+	switch f.Type {
+	case ir.Fb:
+		return 1, 1
+	case ir.Fh:
+		return 2, 2
+	case ir.Fw, ir.Fs:
+		return 4, 4
+	case ir.Fl, ir.Fd:
+		return 8, 8
+	case ir.FTyp:
+		if int(f.Len) < len(types) {
+			t := &types[f.Len]
+			return t.Size, t.Align
+		}
+	}
+	return 0, 1
+}
+
+func (p *Parser) layoutType(idx int) {
+	ty := &p.types[idx]
+	if ty.IsDark {
+		if ty.Align == 0 {
+			ty.Align = 1
+		}
+		ty.Size = 0
+		return
+	}
+
+	align := ty.Align
+	if align == 0 {
+		align = 1
+	}
+	var off uint64
+	for i := range ty.Fields {
+		f := &ty.Fields[i]
+		sz, fa := fieldSizeAlign(f, p.types)
+		if fa > align {
+			align = fa
+		}
+		off = (off + uint64(fa) - 1) &^ (uint64(fa) - 1)
+		f.Offset = off
+		off += sz * f.Count
+	}
+	ty.Align = align
+	ty.Size = (off + uint64(align) - 1) &^ (uint64(align) - 1)
 }
 
 func (p *Parser) parseData(exported bool) {

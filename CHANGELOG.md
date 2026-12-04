@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Aggregate type parsing and layout, including nested types, arrays,
+  alignment, and data fields.
+- AAPCS64 aggregate ABI: small structures in GPRs, HFAs in FPRs, large
+  structures by reference, aggregate returns, and sret.
+- Stack-passed aggregates, aggregate call results, and frame blobs for
+  by-value struct arguments/parameters.
+- `blit` lowering with overlap-safe forward/backward copying.
+- Apple ARM64 variadic-call convention for the `...` marker, including
+  variadic arguments passed in eight-byte stack slots.
+- Original QBE aggregate/memory tests are now part of the compile and runtime
+  suites (`abi1`–`abi9`, `mem1`–`mem3`), plus `isel5`, `echo`, `load2`, and
+  `load3`.
+
 ### Fixed
 
 - Recompute liveness after SSA renaming so DCE cannot delete cross-block

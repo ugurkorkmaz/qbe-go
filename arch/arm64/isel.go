@@ -11,6 +11,7 @@ const (
 	scratchGPR0 = 16
 	scratchGPR1 = 17
 	scratchGPR2 = 15
+	scratchGPR3 = 14
 )
 
 // Floating-point scratch registers that the register allocator never assigns.

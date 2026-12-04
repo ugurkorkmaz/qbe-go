@@ -10,8 +10,10 @@ type Type struct {
 }
 
 type Field struct {
-	Type FieldKind
-	Len  uint64 // Length or index into Types for FTyp
+	Type   FieldKind
+	Len    uint64 // Length or index into Types for FTyp
+	Count  uint64 // Number of elements (defaults to 1)
+	Offset uint64 // Byte offset within the aggregate
 }
 
 type FieldKind uint8

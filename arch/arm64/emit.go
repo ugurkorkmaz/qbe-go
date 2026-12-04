@@ -150,6 +150,18 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function) {
 			t.emitEpilogue(f)
 		}
 	case ir.Jjnz:
+		if b.Jmp.Arg.Kind == ir.RCon || b.Jmp.Arg.Kind == ir.RInt {
+			val := uint64(b.Jmp.Arg.Val)
+			if b.Jmp.Arg.Kind == ir.RCon {
+				val = f.Constants[b.Jmp.Arg.Val].Val
+			}
+			if val != 0 {
+				fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S1.Id)
+			} else {
+				fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
+			}
+			return
+		}
 		fmt.Fprintf(t.w(), "\tcbnz %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S1.Id)
 		fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
 	}
@@ -282,9 +294,15 @@ func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 		t.emitCast(ins, f)
 	case ir.Omadd, ir.Omsub:
 		t.emitMadd(ins, f)
+	case ir.Oblit:
+		t.emitBlit(ins, f)
 	case ir.Ocall:
 		t.flushPendingCmp(f)
-		fmt.Fprintf(t.w(), "\tbl %s\n", t.formatRef(ins.Arg[0], ir.Kl, f))
+		if ins.Arg[0].Kind == ir.RReg {
+			fmt.Fprintf(t.w(), "\tblr %s\n", t.formatRef(ins.Arg[0], ir.Kl, f))
+		} else {
+			fmt.Fprintf(t.w(), "\tbl %s\n", t.formatRef(ins.Arg[0], ir.Kl, f))
+		}
 	case ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
 		cfg := map[ir.Opcode]int{ir.Oalloc4: 4, ir.Oalloc8: 8, ir.Oalloc16: 16}
 		t.emitAlloc(ins, cfg[ins.Op], f)
@@ -356,6 +374,20 @@ func (t *ARM64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 				fmt.Fprintf(t.w(), "\tmovk x16, #%d, lsl #16\n", (dist>>16)&0xffff)
 			}
 			fmt.Fprintf(t.w(), "\tsub %s, x29, x16\n", dst)
+		}
+		return
+	}
+
+	if src.Kind == ir.RArg {
+		off := t.prologueSize(f) + int(src.Val)
+		if off <= 4095 {
+			fmt.Fprintf(t.w(), "\tadd %s, x29, #%d\n", dst, off)
+		} else {
+			fmt.Fprintf(t.w(), "\tmov x16, #%d\n", off&0xffff)
+			if off > 0xffff {
+				fmt.Fprintf(t.w(), "\tmovk x16, #%d, lsl #16\n", (off>>16)&0xffff)
+			}
+			fmt.Fprintf(t.w(), "\tadd %s, x29, x16\n", dst)
 		}
 		return
 	}
@@ -497,6 +529,62 @@ func (t *ARM64Target) emitMadd(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), "\t%s %s, %s, %s, %s\n", cmd, dst, a, b, c)
 }
 
+func (t *ARM64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
+	src := t.intOperand(ins.Arg[0], ir.Kl, f, scratchGPR0)
+	dst := t.intOperand(ins.Arg[1], ir.Kl, f, scratchGPR1)
+
+	if src != t.scratchGPR(ir.Kl, scratchGPR0) {
+		fmt.Fprintf(t.w(), "\tmov x16, %s\n", src)
+	}
+	if dst != t.scratchGPR(ir.Kl, scratchGPR1) {
+		fmt.Fprintf(t.w(), "\tmov x17, %s\n", dst)
+	}
+
+	if ins.Arg[2].Kind == ir.RCon || ins.Arg[2].Kind == ir.RInt {
+		val := uint64(ins.Arg[2].Val)
+		if ins.Arg[2].Kind == ir.RCon {
+			val = f.Constants[ins.Arg[2].Val].Val
+		}
+		t.emitMoveImm("x15", val, true)
+	} else {
+		count := t.formatRef(ins.Arg[2], ir.Kl, f)
+		if count != "x15" {
+			fmt.Fprintf(t.w(), "\tmov x15, %s\n", count)
+		}
+	}
+
+	t.blitSeq++
+	lbl := ".L"
+	if t.Apple {
+		lbl = "L"
+	}
+	fwd := fmt.Sprintf("%sblit_fwd_%d", lbl, t.blitSeq)
+	back := fmt.Sprintf("%sblit_back_%d", lbl, t.blitSeq)
+	backLoop := fmt.Sprintf("%sblit_back_loop_%d", lbl, t.blitSeq)
+	done := fmt.Sprintf("%sblit_done_%d", lbl, t.blitSeq)
+
+	fmt.Fprintf(t.w(), "\tcbz x15, %s\n", done)
+	fmt.Fprintf(t.w(), "\tcmp x17, x16\n")
+	fmt.Fprintf(t.w(), "\tb.hi %s\n", back)
+	fmt.Fprintf(t.w(), "%s:\n", fwd)
+	fmt.Fprintf(t.w(), "\tldrb w14, [x16], #1\n")
+	fmt.Fprintf(t.w(), "\tstrb w14, [x17], #1\n")
+	fmt.Fprintf(t.w(), "\tsubs x15, x15, #1\n")
+	fmt.Fprintf(t.w(), "\tb.ne %s\n", fwd)
+	fmt.Fprintf(t.w(), "\tb %s\n", done)
+	fmt.Fprintf(t.w(), "%s:\n", back)
+	fmt.Fprintf(t.w(), "\tadd x16, x16, x15\n")
+	fmt.Fprintf(t.w(), "\tsub x16, x16, #1\n")
+	fmt.Fprintf(t.w(), "\tadd x17, x17, x15\n")
+	fmt.Fprintf(t.w(), "\tsub x17, x17, #1\n")
+	fmt.Fprintf(t.w(), "%s:\n", backLoop)
+	fmt.Fprintf(t.w(), "\tldrb w14, [x16], #-1\n")
+	fmt.Fprintf(t.w(), "\tstrb w14, [x17], #-1\n")
+	fmt.Fprintf(t.w(), "\tsubs x15, x15, #1\n")
+	fmt.Fprintf(t.w(), "\tb.ne %s\n", backLoop)
+	fmt.Fprintf(t.w(), "%s:\n", done)
+}
+
 func (t *ARM64Target) emitAlloc(ins ir.Instruction, size int, f *ir.Function) {
 	if t.err == nil {
 		t.err = fmt.Errorf("arm64: alloc%d is not supported", size)
@@ -564,6 +652,21 @@ func (t *ARM64Target) emitMem(cmd string, r string, addr ir.Ref, f *ir.Function)
 				fmt.Fprintf(t.w(), "\tmovk x16, #%d, lsl #16\n", (off>>16)&0xffff)
 			}
 			fmt.Fprintf(t.w(), "\tadd x16, x29, x16\n")
+			fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
+		}
+		return
+	}
+	if addr.Kind == ir.RFrame {
+		dist := int(addr.Val)
+		off := -dist
+		if off >= -256 && off <= 255 {
+			fmt.Fprintf(t.w(), "\t%s %s, [x29, #%d]\n", cmd, r, off)
+		} else {
+			fmt.Fprintf(t.w(), "\tmov x16, #%d\n", dist&0xffff)
+			if dist > 0xffff {
+				fmt.Fprintf(t.w(), "\tmovk x16, #%d, lsl #16\n", (dist>>16)&0xffff)
+			}
+			fmt.Fprintf(t.w(), "\tsub x16, x29, x16\n")
 			fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
 		}
 		return

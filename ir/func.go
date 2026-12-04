@@ -42,6 +42,10 @@ type Function struct {
 	// FrameSize is the number of bytes needed below x29 for alloc
 	// instructions. Spill slots are accounted for separately.
 	FrameSize int
+
+	// RetPtrSlot is the frame distance (below x29) of the saved sret
+	// pointer for aggregate returns larger than 16 bytes. Zero means unset.
+	RetPtrSlot int
 }
 
 // Temporary represents metadata for a temporary variable
