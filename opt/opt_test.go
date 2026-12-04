@@ -284,6 +284,34 @@ func TestSCCPFoldsConstantChain(t *testing.T) {
 	}
 }
 
+// TestSimplifyCFGBypassesEmptyJump checks removal of empty jump scaffolding.
+func TestSimplifyCFGBypassesEmptyJump(t *testing.T) {
+	b := builder.NewBuilder("cfg_simplify")
+	start := b.Block("start")
+	empty := b.Block("empty")
+	done := b.Block("done")
+	b.SetBlock(start)
+	p := b.Param(ir.Kw, "p")
+	b.Jnz(p, empty, done)
+	b.SetBlock(empty)
+	b.Jmp(done)
+	b.SetBlock(done)
+	b.Ret(ir.Kw, b.Con(0))
+
+	f := b.Build()
+	if !opt.SimplifyCFG(f) {
+		t.Fatal("expected empty block to be removed")
+	}
+	for _, blk := range f.Blocks {
+		if blk == empty {
+			t.Fatal("empty jump block survived CFG simplification")
+		}
+	}
+	if start.S1 != done && start.S2 != done {
+		t.Fatal("predecessor was not retargeted to the final block")
+	}
+}
+
 // TestSCCPFoldsConstantBranch checks branch folding and unreachable-block
 // removal.
 func TestSCCPFoldsConstantBranch(t *testing.T) {

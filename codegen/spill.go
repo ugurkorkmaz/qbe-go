@@ -28,8 +28,12 @@ func Spill(f *ir.Function, target arch.Target) {
 
 	const allocGPR = 22
 	const allocFPR = 28
-	const callLiveGPR = 10 // x19-x28
-	const callLiveFPR = 8  // v8-v15
+	// Keep only a small number of call-live values in callee-saved registers.
+	// Spilling the rest usually beats saving/restoring a wider callee-saved
+	// set for small functions; the cost-based excess pass still keeps hot
+	// values when there are many.
+	const callLiveGPR = 2
+	const callLiveFPR = 2
 
 	spillCallLiveOverflow(f, callLiveGPR, callLiveFPR)
 

@@ -106,6 +106,17 @@ func FillUse(f *ir.Function) {
 // This pass is "pruned": it only inserts a phi when the value is live at the
 // frontier (df.In.Has(t)). That avoids many useless phis.
 func insertPhis(f *ir.Function) {
+	selected := make(map[uint32]bool, f.NTmp)
+	for t := uint32(0); t < f.NTmp; t++ {
+		selected[t] = true
+	}
+	insertPhisFor(f, selected)
+}
+
+// insertPhisFor inserts phis only for the selected temporary IDs. Existing
+// phis are left untouched, which allows promotion passes to reconstruct SSA
+// for new variables without renaming an already-SSA function.
+func insertPhisFor(f *ir.Function, selected map[uint32]bool) {
 	defs := make([]util.BitSet, f.NTmp)
 	for t := uint32(0); t < f.NTmp; t++ {
 		defs[t] = util.NewBitSet(f.NBlk)
@@ -125,6 +136,9 @@ func insertPhis(f *ir.Function) {
 	}
 
 	for t := uint32(0); t < f.NTmp; t++ {
+		if !selected[t] {
+			continue
+		}
 		worklist := []uint32{}
 		for bId := uint32(0); bId < f.NBlk; bId++ {
 			if defs[t].Has(bId) {
@@ -247,5 +261,114 @@ func rename(f *ir.Function) {
 		}
 	}
 
+	walk(f.Start)
+}
+
+// SSAForTemps inserts phis and renames only the selected temporary IDs. It is
+// used by late promotion passes that introduce a new SSA variable into an
+// already-SSA function. Existing phis and temporaries are preserved.
+func SSAForTemps(f *ir.Function, temps []uint32) {
+	if len(temps) == 0 {
+		return
+	}
+	selected := make(map[uint32]bool, len(temps))
+	for _, t := range temps {
+		selected[t] = true
+	}
+	FillPreds(f)
+	FillRPO(f)
+	FillDom(f)
+	FillFron(f)
+	Liveness(f)
+	FillUse(f)
+	insertPhisFor(f, selected)
+	renameFor(f, selected)
+	FillUse(f)
+	Liveness(f)
+}
+
+func renameFor(f *ir.Function, selected map[uint32]bool) {
+	stacks := make(map[uint32][]ir.Ref)
+	newToOld := make(map[uint32]uint32)
+
+	var walk func(b *ir.Block)
+	walk = func(b *ir.Block) {
+		heights := make(map[uint32]int, len(selected))
+		for t := range selected {
+			heights[t] = len(stacks[t])
+		}
+
+		for _, p := range b.Phis {
+			old := p.To.Val
+			if mapped, ok := newToOld[old]; ok {
+				old = mapped
+			}
+			if !selected[old] {
+				continue
+			}
+			fresh := f.NewTmp(f.Temps[old].Name, p.Cls)
+			p.To = fresh
+			newToOld[fresh.Val] = old
+			stacks[old] = append(stacks[old], fresh)
+		}
+
+		rewrite := func(r ir.Ref) ir.Ref {
+			if !r.IsTmp() {
+				return r
+			}
+			old := r.Val
+			if mapped, ok := newToOld[old]; ok {
+				old = mapped
+			}
+			if !selected[old] || len(stacks[old]) == 0 {
+				return r
+			}
+			return stacks[old][len(stacks[old])-1]
+		}
+
+		for i := range b.Ins {
+			ins := &b.Ins[i]
+			for n := range ins.Arg {
+				ins.Arg[n] = rewrite(ins.Arg[n])
+			}
+			if ins.To.IsTmp() {
+				old := ins.To.Val
+				if selected[old] {
+					fresh := f.NewTmp(f.Temps[old].Name, ins.Cls)
+					ins.To = fresh
+					newToOld[fresh.Val] = old
+					stacks[old] = append(stacks[old], fresh)
+				}
+			}
+		}
+
+		succs := []*ir.Block{b.S1}
+		if b.S2 != nil && b.S2 != b.S1 {
+			succs = append(succs, b.S2)
+		}
+		for _, s := range succs {
+			if s == nil {
+				continue
+			}
+			for _, p := range s.Phis {
+				old := p.To.Val
+				if mapped, ok := newToOld[old]; ok {
+					old = mapped
+				}
+				if !selected[old] || len(stacks[old]) == 0 {
+					continue
+				}
+				p.Args = append(p.Args, stacks[old][len(stacks[old])-1])
+				p.Blks = append(p.Blks, b)
+			}
+		}
+
+		for s := b.Dom; s != nil; s = s.DLink {
+			walk(s)
+		}
+		for t, h := range heights {
+			stacks[t] = stacks[t][:h]
+		}
+	}
 	walk(f.Start)
 }

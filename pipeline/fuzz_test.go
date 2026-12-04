@@ -39,6 +39,48 @@ export function w $main() {
 	%p =l $msg
 	ret 0
 }`,
+		`export function w $main() {
+@start
+	%p =l alloc4 4
+	storew 0, %p
+	jmp @loop
+@loop
+	%i =w phi @start 0, @body %i1
+	%c =w csltw %i, 8
+	jnz %c, @body, @done
+@body
+	%v =w load %p
+	%v1 =w add %v, 3
+	storew %v1, %p
+	%i1 =w add %i, 1
+	jmp @loop
+@done
+	%r =w load %p
+	ret %r
+}`,
+		`export function w $main() {
+@start
+	%a =l alloc8 16
+	%b =l alloc8 16
+	storew 123, %a
+	blit %a, %b, 4
+	%r =w load %b
+	ret %r
+}`,
+		`function w $bump(l %p, w %d) {
+@start
+	%v =w load %p
+	%n =w add %v, %d
+	storew %n, %p
+	ret %n
+}
+export function w $main() {
+@start
+	%p =l alloc4 4
+	storew 1, %p
+	%a =w call $bump(l %p, w 2)
+	ret %a
+}`,
 		`function w $broken( {`,
 	}
 	for _, seed := range seeds {

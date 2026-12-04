@@ -206,6 +206,7 @@ func PromoteAllocs(f *ir.Function) bool {
 		return false
 	}
 
+	var promotedTemps []uint32
 	for _, p := range promotions {
 		for _, ins := range p.deadStores {
 			*ins = ir.Instruction{Op: ir.Onop}
@@ -218,6 +219,7 @@ func PromoteAllocs(f *ir.Function) bool {
 		}
 		for _, field := range p.fields {
 			field.tmp = f.NewTmp("stack", field.cls)
+			promotedTemps = append(promotedTemps, field.tmp.Val)
 			for _, access := range field.stores {
 				value := access.ins.Arg[0]
 				*access.ins = ir.Instruction{
@@ -253,7 +255,7 @@ func PromoteAllocs(f *ir.Function) bool {
 			}
 		}
 	}
-	analysis.SSA(f)
+	analysis.SSAForTemps(f, promotedTemps)
 	return true
 }
 

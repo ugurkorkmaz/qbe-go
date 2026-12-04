@@ -427,7 +427,6 @@ func (ga *graphAllocator) buildGroups(pairs [][2]uint32, coalesce bool) ([]graph
 	members := make([][]uint32, ga.n)
 	for i := uint32(0); i < ga.n; i++ {
 		uf[i] = i
-		members[i] = []uint32{i}
 	}
 	var find func(uint32) uint32
 	find = func(x uint32) uint32 {
@@ -446,17 +445,25 @@ func (ga *graphAllocator) buildGroups(pairs [][2]uint32, coalesce bool) ([]graph
 			if ga.f.Temps[ra].Cls != ga.f.Temps[rb].Cls {
 				continue
 			}
-			if ga.groupsInterfere(members[ra], members[rb]) {
+			ma, mb := members[ra], members[rb]
+			if ma == nil {
+				ma = []uint32{ra}
+			}
+			if mb == nil {
+				mb = []uint32{rb}
+			}
+			if ga.groupsInterfere(ma, mb) {
 				continue
 			}
 
 			// Keep union-find balanced so subsequent interference checks
 			// scan the smaller side.
-			if len(members[ra]) < len(members[rb]) {
+			if len(ma) < len(mb) {
 				ra, rb = rb, ra
+				ma, mb = mb, ma
 			}
 			uf[rb] = ra
-			members[ra] = append(members[ra], members[rb]...)
+			members[ra] = append(ma, mb...)
 			members[rb] = nil
 		}
 	}
