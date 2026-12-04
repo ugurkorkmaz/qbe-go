@@ -8,6 +8,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// TestCFG builds a diamond and checks reachability, predecessors, and the
+// initial dominator information.
 func TestCFG(t *testing.T) {
 	// Build a simple diamond CFG
 	// start -> then/els -> end

@@ -1,22 +1,38 @@
 package ir
 
-// Opcode represents a QBE IR operation
+// Opcode identifies an IR operation.
 type Opcode uint16
 
-// Instruction represents a single IR instruction
+// Instruction is one three-address IR operation.
+//
+// To is the destination. Arg[0..2] are operands. Missing operands use Undef.
+// Cls is the operation class: for example, Oadd with Kw is 32-bit integer
+// addition, while Oadd with Kd is double addition.
+//
+// Example:
+//
+//	%c =w add %a, %b
+//
+// becomes Instruction{Op: Oadd, Cls: Kw, To: %c, Arg: {%a, %b, undef}}.
 type Instruction struct {
 	Op  Opcode
 	Cls Class
 	To  Ref
 	Arg [3]Ref
 
-	// FuseCmp is a target hint: this comparison's only use is the block's
-	// conditional branch, so it can be emitted as a flag-setting compare
-	// immediately before the branch.
+	// FuseCmp is set before register allocation when this comparison has
+	// exactly one use: the block's conditional branch. The emitter may then
+	// lower it to a flag-setting compare + conditional branch instead of
+	// materializing a 0/1 value.
 	FuseCmp bool
 }
 
-// Phi node represents an SSA Phi function
+// Phi is an SSA phi node. It selects one argument based on the predecessor
+// edge that entered the block.
+//
+// For example, "%x =w phi @a %p, @b %q" means:
+//   - if control came from block @a, use %p;
+//   - if it came from block @b, use %q.
 type Phi struct {
 	To   Ref
 	Cls  Class
@@ -24,26 +40,29 @@ type Phi struct {
 	Blks []*Block
 }
 
-// Jump represents the control flow at the end of a block
+// Jump is the terminator of a block.
 type Jump struct {
 	Type JumpType
-	Arg  Ref
+	Arg  Ref // condition for Jjnz, return value for ret, or Undef
 }
 
+// JumpType identifies a block terminator.
 type JumpType uint8
 
 const (
-	Jxxx JumpType = iota
-	Jret          // void return
-	Jretw
-	Jretl
-	Jrets
-	Jretd
-	Jretc
-	Jjmp
-	Jjnz
+	Jxxx  JumpType = iota
+	Jret           // void return
+	Jretw          // return a word
+	Jretl          // return a long
+	Jrets          // return a single-precision float
+	Jretd          // return a double
+	Jretc          // return an aggregate through a pointer
+	Jjmp           // unconditional jump (or fallthrough)
+	Jjnz           // branch when Arg is nonzero
 )
 
+// Class returns the value class carried by a return jump. Non-return jumps
+// report Kx ("no class").
 func (t JumpType) Class() Class {
 	switch t {
 	case Jretw:

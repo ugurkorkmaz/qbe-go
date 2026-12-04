@@ -6,9 +6,17 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// GVN performs Global Value Numbering on SSA IR.
-// It detects redundant computations and replaces them with
-// previously computed values.
+// GVN performs scoped global value numbering over the dominator tree.
+//
+// If two instructions in the same dominating scope compute the same
+// expression, the second one is replaced by the first result. Example:
+//
+//	%a =w add %x, %y
+//	%b =w add %x, %y   // redundant; %b can be replaced by %a
+//
+// The walk enters a block, adds its expressions, recurses into dominated
+// blocks, then removes the block-local entries again. This prevents values
+// from sibling branches from being considered available.
 func GVN(f *ir.Function) {
 	// Map from value expression to its canonical temporary
 	valueTable := make(map[string]ir.Ref)
@@ -98,6 +106,9 @@ func GVN(f *ir.Function) {
 	}
 }
 
+// formatInsExpr builds a stable key for an instruction expression.
+// Commutative operations normalize operand order so add(a,b) and add(b,a)
+// receive the same key.
 func formatInsExpr(ins *ir.Instruction) string {
 	// Commutative ops should normalize argument order
 	a1, a2, a3 := ins.Arg[0], ins.Arg[1], ins.Arg[2]
@@ -107,6 +118,9 @@ func formatInsExpr(ins *ir.Instruction) string {
 	return fmt.Sprintf("%d:%d:%v:%v:%v", ins.Op, ins.Cls, a1, a2, a3)
 }
 
+// formatPhiExpr builds a key for a phi. Phi identity includes the argument
+// blocks, so equal argument lists from different control-flow edges are not
+// merged incorrectly.
 func formatPhiExpr(p *ir.Phi, replacements []ir.Ref) string {
 	// Normalizing Phis is harder, but a simple version is to just
 	// use 'phi' + sorted args if we don't care about block order (we do, usually)

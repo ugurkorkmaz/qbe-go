@@ -8,6 +8,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// TestLiveness checks that a value defined in one block is live-out there and
+// appears in the successor's Gen set.
 func TestLiveness(t *testing.T) {
 	b := builder.NewBuilder("liveness")
 	start := b.Block("start")

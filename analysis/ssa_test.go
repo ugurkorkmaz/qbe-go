@@ -8,6 +8,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// TestSSAConstruction checks that the SSA pass leaves a simple diamond in a
+// valid state. The builder creates fresh temps, so no phi is expected here.
 func TestSSAConstruction(t *testing.T) {
 	b := builder.NewBuilder("ssa_test")
 	start := b.Block("start")

@@ -8,21 +8,30 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/util"
 )
 
-// Spill performs spill code insertion and register pressure limiting.
-// It ensures that at any point in the program, the number of live temporaries
-// does not exceed the number of available physical registers (K).
+// Spill inserts stack traffic so register pressure stays inside the target's
+// limits.
 //
-// Algorithm:
-// 1. Liveness & Pressure Analysis:
-//   - Perform a backward scan on instructions.
-//   - Track the number of live GPR and FPR temporaries.
-//   - If live count > K, select a temporary to spill based on heuristic (currently lowest loop-depth cost).
-//   - Mark the temporary as "Spilled" (assign a Slot index).
+// The pass has four stages:
 //
-// 2. Rewrite Pass (rewriteSpills):
-//   - Insert Ostore instructions after the definition of a spilled temporary.
-//   - Insert Oload instructions before the use of a spilled temporary.
-//   - This effectively splits the live range of the spilled variable into tiny segments around uses/defs.
+//  1. Mark values live across calls. They must not stay in caller-saved
+//     registers, so they are spilled unconditionally.
+//  2. Scan blocks backwards and spill the cheapest values whenever too many
+//     are live at once.
+//  3. Give every spilled value a unique frame slot.
+//  4. Rewrite definitions/uses into store/load pairs (rewriteSpills), then
+//     place constant-size alloc blocks in the same frame (lowerAllocs).
+//
+// Example of a rewritten value:
+//
+//	%x = add %a, %b      // %x is spilled
+//	use %x
+//
+// becomes:
+//
+//	%t = add %a, %b
+//	store %t, slot(%x)
+//	%u = load slot(%x)
+//	use %u
 func Spill(f *ir.Function, target arch.Target) {
 	// Reset slot assignments so repeated spill passes stay consistent.
 	for i := range f.Temps {
@@ -33,6 +42,9 @@ func Spill(f *ir.Function, target arch.Target) {
 	// registers and x18/x29/x30 are not allocatable. Leave one extra GPR
 	// of headroom for ABI copies and address temporaries. FPRs v30/v31
 	// are emitter scratch registers.
+	// These limits are intentionally conservative. The allocator has more
+	// physical registers available, but ABI copies and address temporaries
+	// can consume a few extra registers after this pass.
 	const allocGPR = 16
 	const allocFPR = 24
 
@@ -127,6 +139,17 @@ func Spill(f *ir.Function, target arch.Target) {
 // lowerAllocs turns constant-sized alloc instructions into frame-relative
 // address copies. Spill slots occupy the first part of the frame; alloc
 // blocks are laid out below them.
+//
+// Example:
+//
+//	%p =l alloc8 16
+//
+// becomes an Ocopy from an RFrame address:
+//
+//	%p = copy frame(dist)
+//
+// where frame(dist) is x29 - dist. The block occupies [x29-dist,
+// x29-dist+16). Aligning the distance keeps the pointer properly aligned.
 func lowerAllocs(f *ir.Function) {
 	maxSlot := -1
 	for _, tmp := range f.Temps {
@@ -171,6 +194,8 @@ func lowerAllocs(f *ir.Function) {
 	f.FrameSize = base + offset
 }
 
+// constantInt reads a constant alloc size. Non-constant sizes are handled by
+// the emitter at run time, so this returns -1 for them.
 func constantInt(f *ir.Function, r ir.Ref) int {
 	switch r.Kind {
 	case ir.RCon:
@@ -183,9 +208,11 @@ func constantInt(f *ir.Function, r ir.Ref) int {
 	return -1
 }
 
-// markLiveAcrossCalls marks every value whose live range crosses an Ocall.
-// Such values must be stored to the stack; caller-saved registers are not
-// preserved by the callee.
+// markLiveAcrossCalls marks every value whose live range crosses an Ocall
+// or an Otlsaddr operation. Such values must be stored to the stack because
+// the callee (or the TLS bootstrap) may clobber caller-saved registers.
+//
+// A call result is defined by the call itself and is therefore not marked.
 func markLiveAcrossCalls(f *ir.Function) {
 	for _, b := range f.Blocks {
 		for callIdx := range b.Ins {
@@ -224,6 +251,15 @@ func markLiveAcrossCalls(f *ir.Function) {
 	}
 }
 
+// rewriteSpills replaces each spilled temporary with short-lived register
+// temporaries:
+//
+//   - before an instruction, load each spilled argument from its slot;
+//   - after a defining instruction, store the result into its slot;
+//   - before a terminator, reload a spilled branch/return value.
+//
+// Newly created reload/store temporaries are marked Slot=-1 so the register
+// allocator treats them as normal registers.
 func rewriteSpills(f *ir.Function) {
 	for _, b := range f.Blocks {
 		var newIns []ir.Instruction
@@ -311,6 +347,10 @@ func rewriteSpills(f *ir.Function) {
 	}
 }
 
+// spillBoundaryPressure protects the block-boundary case where the
+// allocator pre-assigns registers to live-out values that are defined in the
+// block. Those pre-assigned registers plus live-in values must fit together.
+// The pass spills some live-out-only values until the union fits.
 func spillBoundaryPressure(f *ir.Function, masks [2]util.BitSet, limits [2]int) {
 	for _, b := range f.Blocks {
 		for m := range masks {
@@ -341,6 +381,9 @@ func spillBoundaryPressure(f *ir.Function, masks [2]util.BitSet, limits [2]int) 
 	}
 }
 
+// limit enforces a maximum number of register-resident temporaries in one
+// class. Values that already have a slot are ignored. If the live set is too
+// large, the cheapest values are selected as new spills.
 func limit(f *ir.Function, live, mask util.BitSet, k int) {
 	// Temporaries that are already assigned a stack slot do not consume
 	// registers anymore; their uses are reloaded by rewriteSpills.

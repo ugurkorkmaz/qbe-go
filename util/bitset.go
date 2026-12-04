@@ -2,13 +2,18 @@ package util
 
 import "math/bits"
 
-// BitSet is a high-performance bit set used for dataflow analysis.
+// BitSet is a fixed-size set of bit indexes, packed into 64-bit words.
+// It is used for liveness/dominance/reachability sets.
+//
+// Out-of-range Set/Clear/Has calls are ignored or return false. This is
+// convenient when analysis sets were allocated before new temporaries were
+// created.
 type BitSet struct {
 	Words []uint64
-	Size  uint32 // Number of bits
+	Size  uint32 // number of addressable bits
 }
 
-// NewBitSet creates a new BitSet that can hold 'size' bits.
+// NewBitSet creates a set that can hold size bits.
 func NewBitSet(size uint32) BitSet {
 	nwords := (size + 63) / 64
 	return BitSet{
@@ -48,7 +53,8 @@ func (b *BitSet) Reset() {
 	}
 }
 
-// Union performs bitwise OR: b |= other.
+// Union performs bitwise OR (b |= other) and reports whether b changed.
+// The caller must ensure other has at least as many words as b.
 func (b *BitSet) Union(other BitSet) bool {
 	changed := false
 	for i := range b.Words {
@@ -61,7 +67,7 @@ func (b *BitSet) Union(other BitSet) bool {
 	return changed
 }
 
-// Intersect performs bitwise AND: b &= other.
+// Intersect performs bitwise AND (b &= other) and reports whether b changed.
 func (b *BitSet) Intersect(other BitSet) bool {
 	changed := false
 	for i := range b.Words {

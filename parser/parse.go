@@ -10,6 +10,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// parseError is the recoverable error type used inside the parser.
+// Parse catches it and stores it in Parser.err.
 type parseError struct {
 	line int
 	msg  string
@@ -19,29 +21,36 @@ func (e parseError) Error() string {
 	return fmt.Sprintf("line %d: %s", e.line, e.msg)
 }
 
+// Parser turns QBE text into IR.
+//
+// globals maps symbol names to indexes in the globals list. locals maps the
+// textual names %x to IR references for the current function. types is the
+// module type table; typeNames maps :name to its index.
 type Parser struct {
 	lexer *Lexer
 	tok   Token
 
-	// Global state
+	// Module-level state.
 	globals   map[string]uint32
 	data      []*ir.Data
 	types     []ir.Type
 	typeNames map[string]uint32
 
-	// State for current function
+	// State for the function currently being parsed.
 	builder    *builder.Builder
 	locals     map[string]ir.Ref
 	blocks     map[string]*ir.Block
 	params     []pendingParam
 	paramsDone bool
 	retCls     ir.Class
-	retTy      int
+	retTy      int // type index for an aggregate return, or -1
 	retVoid    bool
 
 	err error
 }
 
+// pendingParam stores a function parameter until the entry block exists.
+// typ >= 0 means an aggregate parameter; env means a QBE environment value.
 type pendingParam struct {
 	cls  ir.Class
 	typ  int
@@ -49,6 +58,7 @@ type pendingParam struct {
 	name string
 }
 
+// NewParser prepares a parser over the complete input string.
 func NewParser(input string) *Parser {
 	p := &Parser{
 		lexer:     NewLexer(input),
@@ -66,10 +76,13 @@ func (p *Parser) Err() error {
 	return p.err
 }
 
+// failf aborts the current parse with a source line number. Parse recovers
+// this panic and exposes it through Err.
 func (p *Parser) failf(format string, args ...any) {
 	panic(parseError{line: p.tok.Line, msg: fmt.Sprintf(format, args...)})
 }
 
+// expect consumes a token of the required kind or reports a syntax error.
 func (p *Parser) expect(kind TokenKind) Token {
 	tok := p.tok
 	if tok.Kind != kind {
@@ -79,6 +92,7 @@ func (p *Parser) expect(kind TokenKind) Token {
 	return tok
 }
 
+// next reads the next token and reports lexer errors immediately.
 func (p *Parser) next() {
 	p.tok = p.lexer.Lex()
 	if p.tok.Kind == TokError {
@@ -86,6 +100,11 @@ func (p *Parser) next() {
 	}
 }
 
+// Parse reads the complete input and returns all functions.
+//
+// It supports export markers, functions, data, type definitions, and
+// optional thread/local data. Parse errors are recovered into Err; callers
+// must check Err even when functions were returned.
 func (p *Parser) Parse() (funcs []*ir.Function) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -139,6 +158,7 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 	return funcs
 }
 
+// GetGlobals returns symbol names ordered by their RSym index.
 func (p *Parser) GetGlobals() []string {
 	names := make([]string, len(p.globals))
 	for name, idx := range p.globals {
@@ -152,17 +172,28 @@ func (p *Parser) GetData() []*ir.Data {
 	return p.data
 }
 
+// registerGlobal assigns a stable index to a symbol name if it is new.
 func (p *Parser) registerGlobal(name string) {
 	if _, ok := p.globals[name]; !ok {
 		p.globals[name] = uint32(len(p.globals))
 	}
 }
 
+// getGlobal returns an RSym reference, registering the name on first use.
 func (p *Parser) getGlobal(name string) ir.Ref {
 	p.registerGlobal(name)
 	return ir.Ref{Kind: ir.RSym, Val: p.globals[name]}
 }
 
+// parseFunction parses a signature and body.
+//
+// Return class syntax is optional:
+//
+//	function w $f(...)       // scalar return
+//	function :type $f(...)   // aggregate return through a pointer
+//	function $f(...)         // void return
+//
+// A trailing "..." marks a variadic function definition.
 func (p *Parser) parseFunction(exported bool) *ir.Function {
 	p.expect(TokFunction)
 
@@ -239,6 +270,7 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 	return f
 }
 
+// isClass reports whether name is a scalar QBE class letter.
 func isClass(name string) bool {
 	switch name {
 	case "w", "l", "s", "d", "b", "h":
@@ -247,6 +279,7 @@ func isClass(name string) bool {
 	return false
 }
 
+// parseClass consumes and returns a scalar class (w/l/s/d/b/h).
 func (p *Parser) parseClass() ir.Class {
 	name := p.tok.Val
 	p.expect(TokIdent)
@@ -268,6 +301,11 @@ func (p *Parser) parseClass() ir.Class {
 	return ir.Kw
 }
 
+// parseBlock starts a new basic block.
+//
+// QBE allows an empty block to fall through to the next label, so if the
+// previous block has no terminator we connect it with an unconditional jump.
+// Parameters are created only once, in the first block.
 func (p *Parser) parseBlock() {
 	name := p.tok.Val
 	p.expect(TokBlock)
@@ -301,6 +339,8 @@ func (p *Parser) parseBlock() {
 	}
 }
 
+// currentBlock returns the block receiving instructions, or reports an
+// error when an instruction appears before the first @label.
 func (p *Parser) currentBlock() *ir.Block {
 	if p.builder.CurBlock() == nil {
 		p.failf("instruction outside of a basic block")
@@ -308,6 +348,10 @@ func (p *Parser) currentBlock() *ir.Block {
 	return p.builder.CurBlock()
 }
 
+// localOrCreate returns the stable IR reference for a textual %name.
+// QBE text is normally SSA, but a forward reference (for example a phi
+// argument defined later) creates the reference early. The class is filled in
+// when the definition is parsed; conflicting classes are an error.
 func (p *Parser) localOrCreate(name string, cls ir.Class) ir.Ref {
 	if ref, ok := p.locals[name]; ok {
 		if ref.IsTmp() {
@@ -327,6 +371,22 @@ func (p *Parser) localOrCreate(name string, cls ir.Class) ir.Ref {
 	return ref
 }
 
+// parseInstruction parses one assignment or statement.
+//
+// Assignment:
+//
+//	%dst =w add %a, %b
+//	%dst =:type call $f(...)
+//
+// Statements:
+//
+//	storew %v, %p
+//	blit %src, %dst, 11
+//	vastart %vp
+//	call $f(...)
+//	ret %v | ret
+//	jmp @target
+//	jnz %cond, @true, @false
 func (p *Parser) parseInstruction() {
 	if p.tok.Kind == TokLocal {
 		targetName := p.tok.Val
@@ -469,6 +529,7 @@ func (p *Parser) parseInstruction() {
 	p.failf("unknown statement %q", opName)
 }
 
+// argAt returns the n-th parsed argument, or Undef when it is absent.
 func argAt(args []ir.Ref, n int) ir.Ref {
 	if n < len(args) {
 		return args[n]
@@ -476,6 +537,12 @@ func argAt(args []ir.Ref, n int) ir.Ref {
 	return ir.Undef
 }
 
+// parsePhi parses "%x =w phi @a %v1, @b %v2".
+//
+// The result name is registered before arguments are parsed, so a phi can
+// refer to values defined later in the function (common in loop headers).
+// A comma is required before the next @block; without it, the @block is the
+// next basic block, not another phi argument.
 func (p *Parser) parsePhi(targetName string, cls ir.Class) {
 	result := p.localOrCreate(targetName, cls)
 	// Register the destination before parsing arguments so self-references
@@ -510,6 +577,17 @@ func (p *Parser) parsePhi(targetName string, cls ir.Class) {
 	})
 }
 
+// parseCall parses a call and its arguments.
+//
+// Supported argument forms:
+//
+//	w %x        scalar, typed
+//	:type %p    aggregate, passed as a pointer to the value
+//	env %e      QBE environment argument (x9)
+//	...         marker: the following arguments are variadic
+//
+// An aggregate result is represented by a pointer temp; the ABI allocates a
+// frame blob and fills it with the returned value.
 func (p *Parser) parseCall(targetName string, cls ir.Class, aggTy int) {
 	p.currentBlock()
 	target := p.parseRef()
@@ -580,6 +658,10 @@ func (p *Parser) parseCall(targetName string, cls ir.Class, aggTy int) {
 	}
 }
 
+// comparisonOperandClass returns the class of the values being compared.
+// The result is always a word; "%c =w ceql %a, %b" compares two longs even
+// though the assignment class is w. This distinction is required by the
+// backend.
 func comparisonOperandClass(op ir.Opcode) (ir.Class, bool) {
 	switch op {
 	case ir.Oceqw, ir.Ocnew, ir.Ocsltw, ir.Ocslew, ir.Ocsgtw, ir.Ocsgew,
@@ -596,6 +678,8 @@ func comparisonOperandClass(op ir.Opcode) (ir.Class, bool) {
 	return ir.Kx, false
 }
 
+// refClass infers a class for untyped call arguments. Typed arguments should
+// always be preferred; constants have no intrinsic integer/float class.
 func (p *Parser) refClass(ref ir.Ref) ir.Class {
 	switch ref.Kind {
 	case ir.RTmp:
@@ -610,6 +694,7 @@ func (p *Parser) refClass(ref ir.Ref) ir.Class {
 	return ir.Kw
 }
 
+// parseArgs reads a comma-separated list of references.
 func (p *Parser) parseArgs() []ir.Ref {
 	var args []ir.Ref
 	for {
@@ -622,6 +707,14 @@ func (p *Parser) parseArgs() []ir.Ref {
 	return args
 }
 
+// parseRef parses one value:
+//
+//	%local       stable local reference
+//	$global      symbol reference
+//	123 / 0x10   constant table reference
+//	d_1.5 / s_2  float/double literal bits
+//	undef        no value
+//	thread $x    thread-local address lookup
 func (p *Parser) parseRef() ir.Ref {
 	switch p.tok.Kind {
 	case TokLocal:
@@ -682,6 +775,9 @@ func (p *Parser) parseRef() ir.Ref {
 	return ir.Undef
 }
 
+// getOrCreateBlock returns a block by name, creating it without changing the
+// current insertion block. This is important for forward jumps: parsing
+// "jmp @later" must not start emitting into @later.
 func (p *Parser) getOrCreateBlock(name string) *ir.Block {
 	if b, ok := p.blocks[name]; ok {
 		return b
@@ -697,6 +793,11 @@ func (p *Parser) getOrCreateBlock(name string) *ir.Block {
 	return b
 }
 
+// parseTypeDef parses a named QBE type:
+//
+//	type :point = align 8 { w, w }
+//
+// The type is appended to Parser.types and registered in typeNames.
 func (p *Parser) parseTypeDef() {
 	p.expect(TokType)
 	p.expect(TokColon)
@@ -719,6 +820,7 @@ func (p *Parser) parseTypeDef() {
 	p.layoutType(idx)
 }
 
+// parseTypeRef consumes a ":name" type reference and returns its index.
 func (p *Parser) parseTypeRef() int {
 	p.expect(TokColon)
 	name := p.tok.Val
@@ -730,6 +832,16 @@ func (p *Parser) parseTypeRef() int {
 	return int(idx)
 }
 
+// parseTypeBody reads the fields between { and }.
+//
+// Field forms:
+//
+//	w, w 3          primitive and array fields
+//	:other, :other 4 nested type and array of nested types
+//	{ w, w }        anonymous nested aggregate
+//	0               opaque/dark type marker
+//
+// Counts are stored in Field.Count; layout is computed later.
 func (p *Parser) parseTypeBody(ty *ir.Type) {
 	p.expect(TokLBrace)
 	for p.tok.Kind != TokRBrace {
@@ -795,6 +907,7 @@ func (p *Parser) parseTypeBody(ty *ir.Type) {
 	p.expect(TokRBrace)
 }
 
+// parseAnonType parses an unnamed aggregate field and returns its type index.
 func (p *Parser) parseAnonType() int {
 	idx := len(p.types)
 	p.types = append(p.types, ir.Type{})
@@ -805,6 +918,7 @@ func (p *Parser) parseAnonType() int {
 	return idx
 }
 
+// parseOptionalCount reads a field repeat count. Missing count means 1.
 func (p *Parser) parseOptionalCount() uint64 {
 	if p.tok.Kind == TokNumber {
 		return p.parseUint()
@@ -812,6 +926,7 @@ func (p *Parser) parseOptionalCount() uint64 {
 	return 1
 }
 
+// parseUint parses an unsigned decimal/hex token and consumes it.
 func (p *Parser) parseUint() uint64 {
 	val, err := strconv.ParseUint(p.tok.Val, 0, 64)
 	if err != nil {
@@ -821,6 +936,7 @@ func (p *Parser) parseUint() uint64 {
 	return val
 }
 
+// fieldSizeAlign returns the size and alignment of one field element.
 func fieldSizeAlign(f *ir.Field, types []ir.Type) (uint64, uint) {
 	switch f.Type {
 	case ir.Fb:
@@ -840,6 +956,16 @@ func fieldSizeAlign(f *ir.Field, types []ir.Type) (uint64, uint) {
 	return 0, 1
 }
 
+// layoutType computes field offsets and the final size/alignment.
+//
+// Example:
+//
+//	{ b, s }         offset 0: byte, offset 4: float, size 8
+//	{ l, b, w }      offset 0: long, offset 8: byte, offset 12: word
+//	                 size 16, align 8
+//
+// The layout follows normal C-like alignment: each field starts at a multiple
+// of its alignment, and the total size is rounded up to the type alignment.
 func (p *Parser) layoutType(idx int) {
 	ty := &p.types[idx]
 	if ty.IsDark {
@@ -869,6 +995,12 @@ func (p *Parser) layoutType(idx int) {
 	ty.Size = (off + uint64(align) - 1) &^ (uint64(align) - 1)
 }
 
+// parseData parses a data definition. thread=true marks it as TLS.
+//
+// Examples:
+//
+//	data $s = { b "hello", b 0 }
+//	thread data $counter = align 4 { w 0 }
 func (p *Parser) parseData(exported bool, thread bool) {
 	p.expect(TokData)
 	nameTok := p.tok
@@ -923,6 +1055,7 @@ func (p *Parser) parseData(exported bool, thread bool) {
 	p.data = append(p.data, d)
 }
 
+// parseDataNumber parses and consumes a signed data value.
 func (p *Parser) parseDataNumber() int64 {
 	val, err := strconv.ParseInt(p.tok.Val, 0, 64)
 	if err != nil {
@@ -932,6 +1065,9 @@ func (p *Parser) parseDataNumber() int64 {
 	return val
 }
 
+// lookupOp maps a textual QBE operation to its IR opcode. It returns false for
+// unknown names so the parser can report a useful error instead of silently
+// emitting a NOP.
 func lookupOp(name string) (ir.Opcode, bool) {
 	switch name {
 	case "add":

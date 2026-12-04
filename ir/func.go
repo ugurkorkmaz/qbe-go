@@ -1,37 +1,47 @@
 package ir
 
+// UseKind says where a temporary is used.
 type UseKind uint8
 
 const (
 	Uxxx UseKind = iota
-	UPhi
-	UIns
-	UJmp
+	UPhi         // used as a phi argument
+	UIns         // used as an instruction argument
+	UJmp         // used by a conditional jump
 )
 
+// Use is one entry in Temporary.Uses. It lets an optimization find the
+// instruction or phi that consumes a value without rescanning the function.
 type Use struct {
 	Kind UseKind
-	Bid  uint32
-	Ins  *Instruction
-	Phi  *Phi
+	Bid  uint32       // block ID
+	Ins  *Instruction // set when Kind == UIns
+	Phi  *Phi         // set when Kind == UPhi
 }
 
-// Function represents a QBE IR function
+// Function represents one QBE function.
+//
+// Temps are indexed by Ref.Val for RTmp refs. Constants are indexed by
+// Ref.Val for RCon refs. The first 64 temp IDs are reserved by the builder
+// for physical-register placeholders, so user temporaries normally start at
+// 64.
 type Function struct {
 	Name     string
 	Exported bool
 	Start    *Block
-	Blocks   []*Block // RPO or logical order
+	Blocks   []*Block // reverse postorder after FillRPO
 
 	Temps     []Temporary
 	Constants []Constant
 
-	// Stats
+	// Counters used while building and for allocating analysis arrays.
 	NTmp uint32
 	NCon uint32
-	NBlk uint32 // Number of blocks, used for allocating arrays (Dom, etc.)
+	NBlk uint32
 
-	RetTy   int // Index in types if aggregate, -1 otherwise
+	// RetTy is an index into Types for an aggregate return, or -1 for a
+	// scalar/void return. RetCls describes a scalar return class.
+	RetTy   int
 	RetCls  Class
 	RetVoid bool
 	Types   []Type
@@ -54,24 +64,27 @@ type Function struct {
 	VarargStackOffset int
 }
 
-// Temporary represents metadata for a temporary variable
+// Temporary is the metadata attached to one SSA value.
 type Temporary struct {
 	Name string
 	Cls  Class
-	Slot int    // Stack slot if spilled
-	Cost uint32 // Spill cost
+	Slot int    // spill slot index, or -1 when the value stays in a register
+	Cost uint32 // rough spill cost; higher means more expensive to spill
 	NDef uint32
 	NUse uint32
 	Def  *Instruction
 	Uses []Use
 }
 
-// Constant represents a constant value
+// Constant stores a raw constant bit pattern. The interpretation (integer,
+// float, double, or symbol address) comes from the instruction class/ref
+// context, not from Constant itself.
 type Constant struct {
 	Kind uint8
-	Val  uint64 // Bits of the constant
+	Val  uint64
 }
 
+// NewTmp allocates a new temporary and returns its RTmp reference.
 func (f *Function) NewTmp(name string, cls Class) Ref {
 	id := f.NTmp
 	f.NTmp++
@@ -83,8 +96,10 @@ func (f *Function) NewTmp(name string, cls Class) Ref {
 	return Ref{Kind: RTmp, Val: id}
 }
 
+// GetCon returns an existing constant entry for val, or appends a new one.
+// Constants are deduplicated by their raw bit pattern; this is safe because
+// the use site supplies the type/class.
 func (f *Function) GetCon(val uint64) Ref {
-	// Simple implementation: check if constant exists or create new
 	for i, c := range f.Constants {
 		if c.Val == val {
 			return Ref{Kind: RCon, Val: uint32(i)}

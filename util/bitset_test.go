@@ -4,6 +4,8 @@ import (
 	"testing"
 )
 
+// TestBitSet covers set/clear/has, counting, union, intersection, equality,
+// and reset.
 func TestBitSet(t *testing.T) {
 	b := NewBitSet(100)
 	if b.Size != 100 {

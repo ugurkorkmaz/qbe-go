@@ -2,10 +2,26 @@ package ir
 
 import "fmt"
 
+// Opcode identifies an IR operation.
+//
+// Argument convention:
+//
+//	Instruction.To      = destination (Undef when there is no result)
+//	Instruction.Arg[0]  = first operand
+//	Instruction.Arg[1]  = second operand
+//	Instruction.Arg[2]  = third operand
+//
+// For example, "%c =w add %a, %b" is:
+//
+//	Op=Oadd, Cls=Kw, To=%c, Arg={%a, %b, undef}
+//
+// Opcodes after Onop are internal lowering helpers. They are not written by
+// users in .ssa files.
 const (
 	Oxxx Opcode = iota
 
-	// Arithmetic and Bits
+	// Arithmetic and bits. The instruction class (Cls) decides whether the
+	// operation is 32-bit, 64-bit, float, or double.
 	Oadd
 	Osub
 	Oneg
@@ -62,7 +78,8 @@ const (
 	Ocod
 	Ocuod
 
-	// Memory
+	// Memory. Store instructions have no result and use Arg[0]=value and
+	// Arg[1]=address. Loads put the result in To and use Arg[0]=address.
 	Ostoreb
 	Ostoreh
 	Ostorew
@@ -78,7 +95,8 @@ const (
 	Oloaduw
 	Oload
 
-	// Extensions and Truncations
+	// Extensions, truncations, and conversions.
+	// Example: "%x =w extsb %b" sign-extends the low byte of %b.
 	Oextsb
 	Oextub
 	Oextsh
@@ -98,7 +116,9 @@ const (
 	Oultof
 	Ocast
 
-	// Stack Allocation
+	// Static stack allocation. Arg[0] is the requested byte size. The
+	// backend may place the allocation in the fixed frame or adjust SP for a
+	// dynamic size.
 	Oalloc4
 	Oalloc8
 	Oalloc16
@@ -107,26 +127,30 @@ const (
 	Ovaarg
 	Ovastart
 
+	// Copy is a simple assignment. It is also used by phi elimination and
+	// ABI lowering to move values between locations.
 	Ocopy
-	Onop // Internal starts here
+	Onop // Internal opcodes start here.
 
-	// More internal ops as needed
+	// Internal operations created by the parser/ABI/lowering passes.
 	Oaddr
 	Ocall
-	Opar
-	Oparc
-	Opare // environment parameter (x9)
-	Oarg
-	Oargc
-	Oarge // environment argument (x9)
-	Oargv // variadic argument marker
-	Oretc
+	Opar     // scalar function parameter
+	Oparc    // aggregate function parameter; Arg[0] is a type reference
+	Opare    // environment parameter, passed in x9 on ARM64
+	Oarg     // scalar call argument
+	Oargc    // aggregate call argument; Arg[0]=type, Arg[1]=pointer
+	Oarge    // environment call argument, passed in x9
+	Oargv    // marker that the following arguments are variadic
+	Oretc    // aggregate return (not currently emitted directly)
 	Omadd    // dst = src1 * src2 + src3
 	Omsub    // dst = src3 - src1 * src2
 	Oblit    // memmove(dst=Arg[1], src=Arg[0], n=Arg[2])
 	Otlsaddr // load the thread-local address of Arg[0]
 )
 
+// opNames is only for diagnostics and comments in generated assembly.
+// A missing entry prints "opN" and does not affect code generation.
 var opNames = map[Opcode]string{
 	Oadd: "add", Osub: "sub", Oneg: "neg", Odiv: "div", Orem: "rem",
 	Oudiv: "udiv", Ourem: "urem", Omul: "mul", Oand: "and", Oor: "or",

@@ -6,6 +6,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// symPrefix returns the global symbol prefix. Mach-O symbols start with an
+// extra underscore; ELF symbols do not.
 func (t *ARM64Target) symPrefix() string {
 	if t.Apple {
 		return "_"
@@ -13,6 +15,20 @@ func (t *ARM64Target) symPrefix() string {
 	return ""
 }
 
+// Emit writes one function as assembly.
+//
+// The layout is:
+//
+//	.text
+//	optional .globl
+//	function label
+//	prologue (save x29/x30 and callee-saved registers)
+//	frame allocation
+//	one label + instruction list per block
+//	terminator for each block
+//
+// Emit returns the first unsupported-opcode error instead of silently writing
+// an instruction that the CPU cannot execute.
 func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
 	pfx := t.symPrefix()
@@ -53,15 +69,21 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	return t.err
 }
 
+// calleeSaveAreaSize rounds the save area up to 16 bytes so SP stays aligned.
 func (t *ARM64Target) calleeSaveAreaSize(f *ir.Function) int {
 	n := len(f.CalleeSaved) * 8
 	return (n + 15) &^ 15
 }
 
+// prologueSize is the distance from the entry SP to x29:
+// 16 bytes for x29/x30 plus the rounded callee-save area.
 func (t *ARM64Target) prologueSize(f *ir.Function) int {
 	return 16 + t.calleeSaveAreaSize(f)
 }
 
+// calculateFrame returns the stack bytes needed below x29. Spill slots and
+// alloc blocks share this frame; FrameSize is maintained by the spill pass and
+// ABI lowering.
 func (t *ARM64Target) calculateFrame(f *ir.Function) int {
 	maxSlot := -1
 	for _, tmp := range f.Temps {
@@ -79,6 +101,8 @@ func (t *ARM64Target) calculateFrame(f *ir.Function) int {
 	return spillSize
 }
 
+// emitFrameAlloc subtracts the frame size from SP. It rounds to 16 bytes and
+// uses a scratch register for sizes that do not fit in an add immediate.
 func (t *ARM64Target) emitFrameAlloc(size int) {
 	size = (size + 15) &^ 15
 	if size <= 4095 {
@@ -104,6 +128,11 @@ func (t *ARM64Target) reg64Name(reg int) string {
 	return fmt.Sprintf("r%d", reg)
 }
 
+// emitJump writes the block terminator.
+//
+// If a delayed comparison matches the conditional jump, the compare sets
+// flags and a conditional branch replaces the materialized 0/1 value. All
+// other compares are flushed first so their result is available.
 func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function) {
 	lblPrefix := ".L"
 	if t.Apple {
@@ -167,6 +196,9 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function) {
 	}
 }
 
+// emitEpilogue restores SP, callee-saved registers, x29/x30, and returns.
+// All return instructions jump here; there is one exit sequence per return
+// site in the generated code.
 func (t *ARM64Target) emitEpilogue(f *ir.Function) {
 	prologueSize := t.prologueSize(f)
 	fmt.Fprintf(t.w(), "\tmov sp, x29\n")
@@ -177,6 +209,7 @@ func (t *ARM64Target) emitEpilogue(f *ir.Function) {
 	fmt.Fprintf(t.w(), "\tret\n")
 }
 
+// flushPendingCmp materializes a delayed comparison as a normal cset result.
 func (t *ARM64Target) flushPendingCmp(f *ir.Function) {
 	if t.PendingCmp != nil {
 		ins := *t.PendingCmp
@@ -185,6 +218,7 @@ func (t *ARM64Target) flushPendingCmp(f *ir.Function) {
 	}
 }
 
+// isComparison reports whether the opcode produces a condition flag result.
 func isComparison(op ir.Opcode) bool {
 	switch op {
 	case ir.Oceqw, ir.Ocnew, ir.Ocsltw, ir.Ocslew, ir.Ocsgtw, ir.Ocsgew,
@@ -198,6 +232,9 @@ func isComparison(op ir.Opcode) bool {
 	return false
 }
 
+// emitIns handles the delayed-comparison state machine and otherwise emits
+// the instruction immediately. A delayed comparison is safe only when ABI0
+// marked it with FuseCmp: one use, immediately before the branch.
 func (t *ARM64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 	// Delaying a comparison is only safe when ABI0 marked it as a
 	// single-use comparison immediately preceding the branch.
@@ -220,6 +257,8 @@ func (t *ARM64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 	t.emitInsDirect(ins, f)
 }
 
+// emitInsDirect maps one IR opcode to ARM64 assembly. Unsupported opcodes
+// are recorded in t.err; they are never silently treated as a no-op.
 func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 	switch ins.Op {
 	case ir.Onop:
@@ -357,6 +396,8 @@ func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 	}
 }
 
+// emitCopy implements assignment. It handles symbols, constants, frame and
+// stack-argument addresses, GPR moves, and FPR moves.
 func (t *ARM64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 	dst := t.formatRef(ins.To, ins.Cls, f)
 	src := ins.Arg[0]
@@ -423,6 +464,9 @@ func (t *ARM64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 	}
 }
 
+// emitStore writes a value using the store width implied by cls. Constants
+// are materialized before the store so the assembler never sees an invalid
+// immediate operand.
 func (t *ARM64Target) emitStore(cmd string, value, addr ir.Ref, cls ir.Class, f *ir.Function) {
 	src := ""
 	if cls.IsFloat() {
@@ -433,6 +477,7 @@ func (t *ARM64Target) emitStore(cmd string, value, addr ir.Ref, cls ir.Class, f 
 	t.emitMem(cmd, src, addr, f)
 }
 
+// emitExt lowers sign/zero extension pseudo-ops (extsb, extub, ...).
 func (t *ARM64Target) emitExt(ins ir.Instruction, f *ir.Function) {
 	dst := t.formatRef(ins.To, ins.Cls, f)
 	src := t.formatRef(ins.Arg[0], ir.Kw, f)
@@ -453,6 +498,8 @@ func (t *ARM64Target) emitExt(ins ir.Instruction, f *ir.Function) {
 	}
 }
 
+// emitCast implements QBE's cast (a same-size bitcast). It selects fmov or
+// mov based on whether the source/destination are FPRs or GPRs.
 func (t *ARM64Target) emitCast(ins ir.Instruction, f *ir.Function) {
 	// QBE's cast is a bitcast between same-sized integer and floating
 	// point representations.
@@ -490,6 +537,9 @@ func (t *ARM64Target) emitCast(ins ir.Instruction, f *ir.Function) {
 	}
 }
 
+// emitFpToInt converts float/double to signed or unsigned integer with
+// fcvtzs/fcvtzu. The source class comes from the opcode; the destination
+// class comes from the instruction.
 func (t *ARM64Target) emitFpToInt(ins ir.Instruction, f *ir.Function) {
 	srcCls := ir.Ks
 	switch ins.Op {
@@ -504,6 +554,8 @@ func (t *ARM64Target) emitFpToInt(ins ir.Instruction, f *ir.Function) {
 		cmd, t.formatRef(ins.To, ins.Cls, f), t.formatRef(ins.Arg[0], srcCls, f))
 }
 
+// emitIntToFp converts signed/unsigned integers to float/double with
+// scvtf/ucvtf. Source width is word or long; destination class selects s or d.
 func (t *ARM64Target) emitIntToFp(ins ir.Instruction, f *ir.Function) {
 	srcCls := ir.Kw
 	switch ins.Op {
@@ -518,6 +570,10 @@ func (t *ARM64Target) emitIntToFp(ins ir.Instruction, f *ir.Function) {
 		cmd, t.formatRef(ins.To, ins.Cls, f), t.formatRef(ins.Arg[0], srcCls, f))
 }
 
+// emitMadd emits a fused multiply-add/subtract:
+//
+//	madd dst, a, b, c  => dst = a*b + c
+//	msub dst, a, b, c  => dst = c - a*b
 func (t *ARM64Target) emitMadd(ins ir.Instruction, f *ir.Function) {
 	dst := t.formatRef(ins.To, ins.Cls, f)
 	a := t.intOperand(ins.Arg[0], ins.Cls, f, scratchGPR0)
@@ -531,6 +587,13 @@ func (t *ARM64Target) emitMadd(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), "\t%s %s, %s, %s, %s\n", cmd, dst, a, b, c)
 }
 
+// emitBlit emits an overlap-safe byte copy (memmove semantics).
+//
+// It reserves x16=source, x17=destination, x15=count, x14=byte scratch.
+// If destination > source, the loop copies backwards; otherwise it copies
+// forwards. Example:
+//
+//	blit %src, %dst, 11
 func (t *ARM64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
 	src := t.intOperand(ins.Arg[0], ir.Kl, f, scratchGPR0)
 	dst := t.intOperand(ins.Arg[1], ir.Kl, f, scratchGPR1)
@@ -587,6 +650,17 @@ func (t *ARM64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), "%s:\n", done)
 }
 
+// emitTlsAddr loads the address of a thread-local symbol.
+//
+// Mach-O TLS uses a descriptor:
+//
+//	adrp x0, sym@TLVPPAGE
+//	ldr  x0, [x0, sym@TLVPPAGEOFF]  // descriptor address
+//	ldr  x8, [x0]                   // __tlv_bootstrap
+//	blr  x8                        // returns this thread's address
+//
+// The bootstrap call clobbers caller-saved registers. Spill marks live
+// values across Otlsaddr so this sequence is safe.
 func (t *ARM64Target) emitTlsAddr(ins ir.Instruction, f *ir.Function) {
 	if !t.Apple {
 		if t.err == nil {
@@ -605,6 +679,10 @@ func (t *ARM64Target) emitTlsAddr(ins ir.Instruction, f *ir.Function) {
 	}
 }
 
+// emitAlloc handles a dynamic-sized alloc. Constant allocs are normally
+// converted to frame slots by lowerAllocs before reaching this function.
+// Dynamic allocation rounds the size to 16 bytes, subtracts it from SP, and
+// returns the new SP. The function epilogue resets SP from x29.
 func (t *ARM64Target) emitAlloc(ins ir.Instruction, size int, f *ir.Function) {
 	// Constant allocations are turned into frame slots by lowerAllocs.
 	// Dynamic sizes adjust SP; round to 16 bytes to keep the stack aligned.
@@ -629,6 +707,8 @@ func (t *ARM64Target) emitAlloc(ins ir.Instruction, size int, f *ir.Function) {
 	}
 }
 
+// emitCmpOnly sets flags without producing a 0/1 value. It is used by branch
+// fusion immediately before b.cond.
 func (t *ARM64Target) emitCmpOnly(ins ir.Instruction, f *ir.Function) {
 	if ins.Cls.IsFloat() {
 		src1 := t.floatOperand(ins.Arg[0], ins.Cls, f, scratchFPR0)
@@ -641,6 +721,9 @@ func (t *ARM64Target) emitCmpOnly(ins ir.Instruction, f *ir.Function) {
 	}
 }
 
+// cmpCond maps a comparison opcode to an ARM64 condition code.
+// Examples: signed less-than -> lt, unsigned greater-than -> hi, ordered
+// float compare -> vc (no overflow/NaN), unordered -> vs.
 func (t *ARM64Target) cmpCond(op ir.Opcode) string {
 	switch op {
 	case ir.Oceqw, ir.Oceql, ir.Oceqs, ir.Oceqd:
@@ -676,6 +759,20 @@ func (t *ARM64Target) cmpCond(op ir.Opcode) string {
 	}
 }
 
+// emitMem writes a load/store with the correct ARM64 addressing mode.
+//
+// Address forms:
+//
+//	RArg   -> [x29 + prologueSize + offset]  (incoming stack argument)
+//	RFrame -> [x29 - distance]               (frame blob/alloc)
+//	RSlot  -> [x29 - (slot+1)*8]             (spill slot)
+//	RSym   -> materialize symbol address, then [x16]
+//	RCon/RInt -> materialize constant address, then [xN]
+//	RReg   -> [xN]
+//
+// Small offsets use the instruction's immediate field. Large offsets are
+// materialized into x16 first. This also handles the limited negative range
+// of unscaled ldr/str.
 func (t *ARM64Target) emitMem(cmd string, r string, addr ir.Ref, f *ir.Function) {
 	if addr.Kind == ir.RArg {
 		// Incoming stack arguments start right above the caller's SP.
@@ -739,6 +836,8 @@ func (t *ARM64Target) emitMem(cmd string, r string, addr ir.Ref, f *ir.Function)
 	}
 }
 
+// emitSymAddr materializes the address of a global symbol.
+// Apple uses @PAGE/@PAGEOFF; ELF uses :lo12:.
 func (t *ARM64Target) emitSymAddr(reg, sym string) {
 	if t.Apple {
 		fmt.Fprintf(t.w(), "\tadrp %s, %s@PAGE\n", reg, sym)
@@ -749,6 +848,9 @@ func (t *ARM64Target) emitSymAddr(reg, sym string) {
 	}
 }
 
+// formatRef turns a Ref into an assembly spelling for the given class.
+// It handles GPR/FPR naming, constants, spill/frame addresses, and Apple
+// symbol prefixes.
 func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 	switch r.Kind {
 	case ir.RReg:
@@ -787,6 +889,15 @@ func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 	}
 }
 
+// EmitData writes one global object.
+//
+// Normal data goes to .data. Thread-local data on Apple needs two parts:
+//
+//	__DATA,__thread_data  -> the initial value, labeled sym$tlv$init
+//	__DATA,__thread_vars  -> a descriptor { __tlv_bootstrap, 0, init }
+//
+// The descriptor is what @TLVPPAGE resolves when code takes the address of a
+// thread variable.
 func (t *ARM64Target) EmitData(d *ir.Data) {
 	pfx := t.symPrefix()
 	if d.Thread {
@@ -812,6 +923,9 @@ func (t *ARM64Target) EmitData(d *ir.Data) {
 	t.emitDataItems(d.Items, pfx)
 }
 
+// emitDataItems writes the individual bytes/words/strings of a data object.
+// For "b" string items, .ascii is used: QBE strings are raw bytes, and an
+// explicit "b 0" is used when a terminator is wanted.
 func (t *ARM64Target) emitDataItems(items []ir.DataItem, pfx string) {
 	for _, item := range items {
 		switch item.Type {

@@ -6,7 +6,13 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// VerifySSA ensures that the function IR respects SSA invariants.
+// VerifySSA checks two basic SSA rules:
+//
+//  1. No temporary is defined more than once.
+//  2. Every use is dominated by its definition block.
+//
+// This is a lightweight verifier. It does not check instruction-level
+// dominance inside a block, nor phi argument/predecessor correspondence.
 func VerifySSA(f *ir.Function) error {
 	// First, check for multiple definitions
 	defs := make([]int, f.NTmp)
@@ -54,6 +60,7 @@ func VerifySSA(f *ir.Function) error {
 	return nil
 }
 
+// checkDom verifies that the definition block of tid dominates useBlock.
 func checkDom(f *ir.Function, tid uint32, useBlock *ir.Block) error {
 	defBlock := findDefBlock(f, tid)
 	if defBlock == nil {

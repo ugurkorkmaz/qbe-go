@@ -6,7 +6,9 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// Integer scratch registers that the register allocator never assigns.
+// Scratch registers are reserved by the register allocator. Instructions may
+// use them for constants, temporary addresses, blit counters, and other
+// short-lived values without worrying about clobbering user values.
 const (
 	scratchGPR0 = 16
 	scratchGPR1 = 17
@@ -14,12 +16,14 @@ const (
 	scratchGPR3 = 14
 )
 
-// Floating-point scratch registers that the register allocator never assigns.
+// FPR scratch registers are excluded from the allocator's float list.
 const (
 	scratchFPR0 = 30
 	scratchFPR1 = 31
 )
 
+// scratchGPR formats a scratch GPR using w-register names for 32-bit classes
+// and x-register names for 64-bit classes.
 func (t *ARM64Target) scratchGPR(cls ir.Class, reg int) string {
 	if cls == ir.Kw || cls == ir.Kb || cls == ir.Kh {
 		return fmt.Sprintf("w%d", reg)
@@ -27,6 +31,8 @@ func (t *ARM64Target) scratchGPR(cls ir.Class, reg int) string {
 	return fmt.Sprintf("x%d", reg)
 }
 
+// scratchFPR formats a scratch FPR using sN for single precision and dN for
+// double precision.
 func (t *ARM64Target) scratchFPR(cls ir.Class, reg int) string {
 	if cls == ir.Ks {
 		return fmt.Sprintf("s%d", reg)
@@ -76,6 +82,12 @@ func (t *ARM64Target) floatOperand(r ir.Ref, cls ir.Class, f *ir.Function, scrat
 	return t.formatRef(r, cls, f)
 }
 
+// emitModulo lowers integer remainder without a hardware remainder opcode:
+//
+//	tmp = a / b
+//	dst = a - tmp*b      // msub
+//
+// udiv is used for Ourem; sdiv for Orem.
 func (t *ARM64Target) emitModulo(ins ir.Instruction, f *ir.Function) {
 	dst := t.formatRef(ins.To, ins.Cls, f)
 	src1 := t.intOperand(ins.Arg[0], ins.Cls, f, scratchGPR0)
@@ -91,6 +103,9 @@ func (t *ARM64Target) emitModulo(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), "\tmsub %s, %s, %s, %s\n", dst, tmp, src2, src1)
 }
 
+// emitMoveImm loads an immediate using movz/movk.
+// ARM64 cannot encode arbitrary 32/64-bit immediates in one instruction, so
+// the value is built from 16-bit chunks. A zero value uses the zero register.
 func (t *ARM64Target) emitMoveImm(dst string, val uint64, wide bool) {
 	if val == 0 {
 		zr := "xzr"
@@ -118,6 +133,9 @@ func (t *ARM64Target) emitMoveImm(dst string, val uint64, wide bool) {
 	}
 }
 
+// emitBinop emits an integer or floating binary operation. Integer constants
+// are materialized into scratch registers first. Float mnemonics are selected
+// automatically from the generic names add/sub/mul/div.
 func (t *ARM64Target) emitBinop(name string, ins ir.Instruction, f *ir.Function) {
 	dst := t.formatRef(ins.To, ins.Cls, f)
 
@@ -143,6 +161,8 @@ func (t *ARM64Target) emitBinop(name string, ins ir.Instruction, f *ir.Function)
 	fmt.Fprintf(t.w(), "\t%s %s, %s, %s\n", name, dst, src1, src2)
 }
 
+// emitCmp emits a comparison followed by cset. The branch-fusion path uses
+// emitCmpOnly instead and keeps the flags live until the branch.
 func (t *ARM64Target) emitCmp(cond string, ins ir.Instruction, f *ir.Function) {
 	if ins.Cls.IsFloat() {
 		src1 := t.floatOperand(ins.Arg[0], ins.Cls, f, scratchFPR0)

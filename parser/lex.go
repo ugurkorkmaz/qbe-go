@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 )
 
+// TokenKind identifies the lexical class of one token.
 type TokenKind int
 
 const (
@@ -36,22 +37,28 @@ const (
 	TokRet
 )
 
+// Token is one lexed item. Val is the text without the sigil for
+// $global/%local/@block tokens, the decoded bytes for strings, and the raw
+// spelling for numbers.
 type Token struct {
 	Kind TokenKind
 	Val  string
 	Line int
 }
 
+// Lexer is a small hand-written scanner. It ignores whitespace and # comments.
 type Lexer struct {
 	input string
 	pos   int
 	line  int
 }
 
+// NewLexer creates a lexer for the complete input text.
 func NewLexer(input string) *Lexer {
 	return &Lexer{input: input, line: 1}
 }
 
+// next consumes and returns one rune, or -1 at end of input.
 func (l *Lexer) next() rune {
 	if l.pos >= len(l.input) {
 		return -1
@@ -64,6 +71,7 @@ func (l *Lexer) next() rune {
 	return r
 }
 
+// peek returns the next rune without consuming it.
 func (l *Lexer) peek() rune {
 	if l.pos >= len(l.input) {
 		return -1
@@ -72,6 +80,8 @@ func (l *Lexer) peek() rune {
 	return r
 }
 
+// Lex returns the next token. It recognizes QBE sigils ($, %, @), keywords,
+// punctuation, decimal/hex numbers, and quoted strings.
 func (l *Lexer) Lex() Token {
 	l.skipWhitespace()
 
@@ -116,6 +126,7 @@ func (l *Lexer) Lex() Token {
 	return Token{Kind: TokError, Val: fmt.Sprintf("unexpected character %q", r), Line: l.line}
 }
 
+// skipWhitespace consumes spaces, newlines, and # comments.
 func (l *Lexer) skipWhitespace() {
 	for {
 		r := l.peek()
@@ -131,6 +142,7 @@ func (l *Lexer) skipWhitespace() {
 	}
 }
 
+// lexIdent reads the name following a $, %, or @ sigil.
 func (l *Lexer) lexIdent(kind TokenKind) Token {
 	start := l.pos
 	for isIdentChar(l.peek()) {
@@ -139,6 +151,7 @@ func (l *Lexer) lexIdent(kind TokenKind) Token {
 	return Token{Kind: kind, Val: l.input[start:l.pos], Line: l.line}
 }
 
+// lexWord reads an identifier and upgrades known words to keyword tokens.
 func (l *Lexer) lexWord(first rune) Token {
 	start := l.pos - utf8.RuneLen(first)
 	for isIdentChar(l.peek()) {
@@ -164,6 +177,7 @@ func (l *Lexer) lexWord(first rune) Token {
 	return Token{Kind: TokIdent, Val: val, Line: l.line}
 }
 
+// lexNumber reads a decimal or 0x-prefixed hexadecimal integer.
 func (l *Lexer) lexNumber(first rune) Token {
 	start := l.pos - utf8.RuneLen(first)
 	if first == '0' && (l.peek() == 'x' || l.peek() == 'X') {
@@ -179,6 +193,8 @@ func (l *Lexer) lexNumber(first rune) Token {
 	return Token{Kind: TokNumber, Val: l.input[start:l.pos], Line: l.line}
 }
 
+// lexString reads a quoted string and decodes common C escapes
+// (\n, \t, \r, \0, \\, \", \xNN).
 func (l *Lexer) lexString() Token {
 	var out []byte
 	for {
@@ -235,10 +251,12 @@ func hexVal(r rune) int {
 	}
 }
 
+// isIdentStart allows letters, '_', and '.'; QBE labels often contain dots.
 func isIdentStart(r rune) bool {
 	return unicode.IsLetter(r) || r == '_' || r == '.'
 }
 
+// isIdentChar additionally allows digits, '-' and '$' inside identifiers.
 func isIdentChar(r rune) bool {
 	return isIdentStart(r) || unicode.IsDigit(r) || r == '-' || r == '$'
 }

@@ -6,6 +6,8 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/parser"
 )
 
+// TestParseSimple parses one arithmetic function and checks the basic
+// function/block structure.
 func TestParseSimple(t *testing.T) {
 	input := `
 export function w $add(w %a, w %b) {
@@ -31,6 +33,8 @@ export function w $add(w %a, w %b) {
 	}
 }
 
+// TestParseAggregateTypes checks nested type layout, field offsets, and an
+// aggregate function return type.
 func TestParseAggregateTypes(t *testing.T) {
 	input := `
 type :inner = align 4 { w 3 }

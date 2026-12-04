@@ -4,9 +4,17 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// CopyProp performs Global Copy Propagation on SSA IR.
-// It removes redundant copies of the form '%x = copy %y'
-// by replacing all occurrences of %x with %y.
+// CopyProp removes chains such as:
+//
+//	%a = copy %b
+//	%c = copy %a
+//	use %c
+//
+// by replacing uses with the root value. It also removes a phi when all of
+// its arguments resolve to the same value.
+//
+// CopyProp is not currently part of the default pipeline. It assumes acyclic
+// copy chains; malformed cyclic aliases would keep findRoot walking forever.
 func CopyProp(f *ir.Function) {
 	// 1. Build a 'copy-of' map
 	cpy := make([]ir.Ref, f.NTmp)
@@ -99,6 +107,8 @@ func CopyProp(f *ir.Function) {
 	}
 }
 
+// findRoot follows the copy map until it reaches a value that maps to
+// itself. Non-temporary references are already roots.
 func findRoot(r ir.Ref, cpy []ir.Ref) ir.Ref {
 	if !r.IsTmp() {
 		return r

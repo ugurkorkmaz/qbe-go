@@ -1,18 +1,28 @@
 package ir
 
-// Class represents the type class of a value (Width/Type)
+// Class is the width/type class of a value.
+//
+// The backend uses it to pick registers and instructions:
+//
+//	Kw = 32-bit integer
+//	Kl = 64-bit integer
+//	Ks = 32-bit float
+//	Kd = 64-bit double
+//	Kb/Kh = byte/halfword (used by a few narrow operations)
+//	Kx = no class / unknown
 type Class int8
 
 const (
-	Kx Class = -1 // No class or Top class
-	Kw Class = 0  // 32-bit word
-	Kl Class = 1  // 64-bit long
-	Ks Class = 2  // 32-bit single-precision float
-	Kd Class = 3  // 64-bit double-precision float
-	Kb Class = 4  // 8-bit byte
-	Kh Class = 5  // 16-bit halfword
+	Kx Class = -1 // no class
+	Kw Class = 0  // 32-bit integer
+	Kl Class = 1  // 64-bit integer
+	Ks Class = 2  // 32-bit float
+	Kd Class = 3  // 64-bit double
+	Kb Class = 4  // byte
+	Kh Class = 5  // halfword
 )
 
+// String returns the one-letter QBE spelling of the class.
 func (c Class) String() string {
 	switch c {
 	case Kw:
@@ -32,12 +42,12 @@ func (c Class) String() string {
 	}
 }
 
-// IsWide returns true if the class is 64-bit (Kl or Kd)
+// IsWide reports whether the class occupies a 64-bit value slot.
 func (c Class) IsWide() bool {
 	return uint(c)&1 != 0
 }
 
-// IsFloat returns true if the class is a floating point (Ks or Kd)
+// IsFloat reports whether the class lives in a floating-point register.
 func (c Class) IsFloat() bool {
 	return c == Ks || c == Kd
 }
