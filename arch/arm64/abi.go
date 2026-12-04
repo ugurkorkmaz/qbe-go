@@ -43,6 +43,8 @@ type arm64Class struct {
 	nfp     uint8
 	reg     [4]int
 	cls     [4]ir.Class
+	ty      *ir.Type
+	stkOff  int
 }
 
 const (
@@ -50,62 +52,209 @@ const (
 	Cptr = 2 // replaced by a pointer
 )
 
-// typclass determines the "Parameter Class" of a type for argument passing.
-// Based on AAPCS64 (Procedure Call Standard for ARM 64-bit Architecture).
-//
-// Classification Rules:
-// - Aggregates larger than 16 bytes are always passed by reference (pointer).
-// - Homogeneous Floating-point Aggregates (HFA) are passed in FPRs (v0-v7).
-// - Other aggregates <= 16 bytes are packed into GPRs (x0-x7).
-// - Primitives are passed in their respective register type.
-func (t *ARM64Target) typclass(c *arm64Class, ty *ir.Type, gp *[]int, fp *[]int, f *ir.Function) {
-	sz := (ty.Size + 7) &^ 7
-	c.class = 0
-	c.ngp = 0
-	c.nfp = 0
-	c.align = 8
+func alignUp(v uint64, a uint) uint64 {
+	if a <= 1 {
+		return v
+	}
+	return (v + uint64(a) - 1) &^ (uint64(a) - 1)
+}
+
+func alignUpInt(v, a int) int {
+	if a <= 1 {
+		return v
+	}
+	return (v + a - 1) &^ (a - 1)
+}
+
+// classifyAggregate applies the AAPCS64 aggregate rules:
+//   - >16 bytes (and dark/zero-sized types) are passed by reference,
+//   - small HFAs use one FPR per element,
+//   - other small aggregates use ceil(size/8) GPRs.
+func (t *ARM64Target) classifyAggregate(ty *ir.Type, f *ir.Function) arm64Class {
+	c := arm64Class{ty: ty, align: 8}
 	if ty.Align > 8 {
 		c.align = ty.Align
 	}
-
-	if ty.IsDark || sz > 16 || sz == 0 {
-		c.class |= Cptr
-		c.size = 8
-		c.ngp = 1
-		c.reg[0] = (*gp)[0]
-		*gp = (*gp)[1:]
-		c.cls[0] = ir.Kl
-		return
-	}
-
+	sz := (ty.Size + 7) &^ 7
 	c.size = sz
 	c.hfaBase = ir.Kx
-	c.ishfa = t.isfloatv(ty, &c.hfaBase, f)
-
-	// Calculate HFA size in terms of base elements
+	hfa := !ty.IsDark && t.isfloatv(ty, &c.hfaBase, f)
 	baseSize := uint64(4)
 	if c.hfaBase == ir.Kd {
 		baseSize = 8
 	}
-	c.hfaSize = uint32(ty.Size / baseSize)
+	if hfa {
+		count := ty.Size / baseSize
+		if count == 0 || count > 4 {
+			hfa = false
+		} else {
+			c.ishfa = true
+			c.hfaSize = uint32(count)
+			c.nfp = uint8(count)
+			c.nreg = uint8(count)
+			for n := uint32(0); n < c.hfaSize; n++ {
+				c.cls[n] = c.hfaBase
+			}
+			return c
+		}
+	}
+
+	if ty.IsDark || sz > 16 || sz == 0 {
+		c.class = Cptr
+		c.size = 8
+		c.ngp = 1
+		c.nreg = 1
+		c.cls[0] = ir.Kl
+		c.align = 8
+		return c
+	}
+
+	c.ngp = uint8(sz / 8)
+	c.nreg = c.ngp
+	for n := range c.cls {
+		c.cls[n] = ir.Kl
+	}
+	return c
+}
+
+func (t *ARM64Target) classifyReturn(ty *ir.Type, f *ir.Function) arm64Class {
+	c := t.classifyAggregate(ty, f)
+	if c.class&Cptr != 0 {
+		c.ngp = 0
+		c.nreg = 0
+		return c
+	}
+	if c.ishfa {
+		for n := uint8(0); n < c.nreg; n++ {
+			c.reg[n] = paramFPR[n]
+			c.cls[n] = c.hfaBase
+		}
+	} else {
+		for n := uint8(0); n < c.nreg; n++ {
+			c.reg[n] = paramGPR[n]
+			c.cls[n] = ir.Kl
+		}
+	}
+	return c
+}
+
+// classifyIns assigns registers or a stack slot to one argument/parameter.
+// gp/fp are the still-unused register lists; stk is the next free outgoing
+// stack offset.
+func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f *ir.Function) (arm64Class, []int, []int, int) {
+	c := arm64Class{align: 8, size: 8}
+
+	if ins.Op == ir.Opar || ins.Op == ir.Oarg {
+		c.nreg = 1
+		c.cls[0] = ins.Cls
+		c.size = 8
+		if t.Apple && !ins.Cls.IsWide() {
+			c.size = 4
+		}
+		c.align = uint(c.size)
+		if ins.Cls.IsFloat() {
+			if len(fp) > 0 {
+				c.reg[0] = fp[0]
+				c.nfp = 1
+				fp = fp[1:]
+			} else {
+				c.class |= Cstk
+				c.stkOff = alignUpInt(stk, int(c.align))
+				stk = c.stkOff + int(c.size)
+			}
+		} else {
+			if len(gp) > 0 {
+				c.reg[0] = gp[0]
+				c.ngp = 1
+				gp = gp[1:]
+			} else {
+				c.class |= Cstk
+				c.stkOff = alignUpInt(stk, int(c.align))
+				stk = c.stkOff + int(c.size)
+			}
+		}
+		return c, gp, fp, stk
+	}
+
+	ty := &f.Types[ins.Arg[0].Val]
+	c = t.classifyAggregate(ty, f)
+	if c.class&Cptr != 0 {
+		c.size = 8
+		if len(gp) > 0 {
+			c.reg[0] = gp[0]
+			c.ngp = 1
+			c.nreg = 1
+			gp = gp[1:]
+		} else {
+			c.class |= Cstk
+			c.stkOff = alignUpInt(stk, 8)
+			stk = c.stkOff + 8
+		}
+		return c, gp, fp, stk
+	}
 
 	if c.ishfa {
-		for n := uint32(0); n < c.hfaSize; n++ {
-			c.reg[n] = (*fp)[0]
-			*fp = (*fp)[1:]
-			c.cls[n] = c.hfaBase
-			c.nfp++
+		if len(fp) >= int(c.nfp) {
+			for n := uint8(0); n < c.nfp; n++ {
+				c.reg[n] = fp[n]
+			}
+			fp = fp[c.nfp:]
+		} else {
+			c.class |= Cstk
+			c.stkOff = alignUpInt(stk, int(c.align))
+			stk = c.stkOff + int(c.size)
+			fp = nil
 		}
-		c.nreg = uint8(c.nfp)
-	} else {
-		for n := uint64(0); n < sz/8; n++ {
-			c.reg[n] = (*gp)[0]
-			*gp = (*gp)[1:]
-			c.cls[n] = ir.Kl
-			c.ngp++
-		}
-		c.nreg = uint8(c.ngp)
+		return c, gp, fp, stk
 	}
+
+	if len(gp) >= int(c.ngp) {
+		for n := uint8(0); n < c.ngp; n++ {
+			c.reg[n] = gp[n]
+		}
+		gp = gp[c.ngp:]
+	} else {
+		c.class |= Cstk
+		c.stkOff = alignUpInt(stk, int(c.align))
+		stk = c.stkOff + int(c.size)
+		gp = nil
+	}
+	return c, gp, fp, stk
+}
+
+func chunkOffset(c *arm64Class, n uint8) uint64 {
+	if c.ishfa {
+		if c.hfaBase == ir.Kd {
+			return uint64(n) * 8
+		}
+		return uint64(n) * 4
+	}
+	return uint64(n) * 8
+}
+
+func storeOpForClass(cls ir.Class) ir.Opcode {
+	switch cls {
+	case ir.Kw:
+		return ir.Ostorew
+	case ir.Ks:
+		return ir.Ostores
+	case ir.Kd:
+		return ir.Ostored
+	default:
+		return ir.Ostorel
+	}
+}
+
+func (t *ARM64Target) allocFrame(f *ir.Function, size int, align int) int {
+	if align < 1 {
+		align = 1
+	}
+	if align > 16 {
+		align = 16
+	}
+	base := alignUpInt(f.FrameSize, align)
+	f.FrameSize = base + size
+	return f.FrameSize
 }
 
 func (t *ARM64Target) selret(b *ir.Block, f *ir.Function) {
@@ -114,8 +263,39 @@ func (t *ARM64Target) selret(b *ir.Block, f *ir.Function) {
 	}
 
 	if b.Jmp.Type == ir.Jretc {
-		// Aggregate return classification... (omitted for brevity here, matched below)
+		ty := &f.Types[f.RetTy]
+		cr := t.classifyReturn(ty, f)
+		ptr := b.Jmp.Arg
+		if cr.class&Cptr != 0 {
+			rp := f.NewTmp("retptr", ir.Kl)
+			b.Ins = append(b.Ins, ir.Instruction{
+				Op: ir.Oload, Cls: ir.Kl, To: rp,
+				Arg: [3]ir.Ref{{Kind: ir.RFrame, Val: uint32(f.RetPtrSlot)}, ir.Undef, ir.Undef},
+			})
+			b.Ins = append(b.Ins, ir.Instruction{
+				Op: ir.Oblit, Cls: ir.Kx,
+				Arg: [3]ir.Ref{ptr, rp, ir.NewInt(int32(ty.Size))},
+			})
+			b.Ins = append(b.Ins, ir.Instruction{
+				Op: ir.Ocopy, Cls: ir.Kl, To: ir.PhysicalReg(X0),
+				Arg: [3]ir.Ref{rp, ir.Undef, ir.Undef},
+			})
+		} else {
+			for n := uint8(0); n < cr.nreg; n++ {
+				off := chunkOffset(&cr, n)
+				addr := f.NewTmp("ret", ir.Kl)
+				b.Ins = append(b.Ins, ir.Instruction{
+					Op: ir.Oadd, Cls: ir.Kl, To: addr,
+					Arg: [3]ir.Ref{ptr, ir.NewInt(int32(off)), ir.Undef},
+				})
+				b.Ins = append(b.Ins, ir.Instruction{
+					Op: ir.Oload, Cls: cr.cls[n], To: ir.PhysicalReg(cr.reg[n]),
+					Arg: [3]ir.Ref{addr, ir.Undef, ir.Undef},
+				})
+			}
+		}
 		b.Jmp.Type = ir.Jjmp
+		b.Jmp.Arg = ir.Undef
 		return
 	}
 
@@ -133,44 +313,6 @@ func (t *ARM64Target) selret(b *ir.Block, f *ir.Function) {
 		b.Jmp.Type = ir.Jjmp
 		b.Jmp.Arg = ir.Undef
 	}
-}
-
-func (t *ARM64Target) argclass(ins []ir.Instruction, carg []arm64Class, f *ir.Function) (int, int, int) {
-	ngp, nfp := 8, 8
-	gp := paramGPR
-	fp := paramFPR
-
-	for i := range ins {
-		op := ins[i].Op
-		c := &carg[i]
-
-		if op == ir.Oarg || op == ir.Opar {
-			c.size = 8
-			if t.Apple && !ins[i].Cls.IsWide() {
-				c.size = 4
-			}
-			c.align = uint(c.size)
-			c.cls[0] = ins[i].Cls
-
-			if !ins[i].Cls.IsFloat() && ngp > 0 {
-				c.reg[0] = gp[0]
-				gp = gp[1:]
-				ngp--
-			} else if ins[i].Cls.IsFloat() && nfp > 0 {
-				c.reg[0] = fp[0]
-				fp = fp[1:]
-				nfp--
-			} else {
-				c.class |= Cstk
-			}
-		} else if op == ir.Oargc || op == ir.Oparc {
-			ty := &f.Types[ins[i].Arg[0].Val]
-			t.typclass(c, ty, &gp, &fp, f)
-			// Adjust counts based on what typclass consumed
-			// This is simplified but should track correctly
-		}
-	}
-	return 8 - ngp, 8 - nfp, 0
 }
 
 // markFusion records which comparisons can be emitted as flag-setting
@@ -203,59 +345,30 @@ func (t *ARM64Target) markFusion(f *ir.Function) {
 	}
 }
 
-// ABI0 performs the ABI-specific lowering pass for ARM64 (Apple Silicon / AAPCS64).
-// This pass transforms high-level Ocall, Opar, Oret instructions into low-level
-// register moves and stack operations compliant with the platform ABI.
-//
-// Key Responsibilities:
-//  1. Parameter Passing: Maps function arguments to x0-x7 (GPR) and v0-v7 (FPR).
-//  2. Return Values: Maps return values to x0/v0.
-//  3. Aggregate Handling: Decomposes structs into registers or spills them to stack
-//     according to HFA (Homogeneous Floating-point Aggregate) rules.
-//  4. Stack Alignment: Ensures SP is 16-byte aligned at call sites.
-//
-// The pass operates in-place on the IR blocks.
 func (t *ARM64Target) ABI0(f *ir.Function) {
 	t.markFusion(f)
+	t.setupRetPtr(f)
 	for _, b := range f.Blocks {
-		// 1. Lower Returns (at the end of the block in original order)
 		t.selret(b, f)
 
-		// We'll build newIns in forward order by scanning forward or backward and reversing.
-		// Constructing forward is simpler for our logic now.
 		var newIns []ir.Instruction
 		for i := 0; i < len(b.Ins); i++ {
-			ins := b.Ins[i]
-			if ins.Op == ir.Ocall {
-				// Find arguments belonging to this call (they are before the call)
-				// In QBE SSA, Oarg usually precede Ocall.
-				// Our builder puts them right before.
-				// However, selcall in QBE processes them as a group.
-				// For simplicity in this port, we collect them.
-				// Actually, we'll just handle Oarg directly and Ocall will handle the return.
-				newIns = append(newIns, ins)
-			} else {
-				newIns = append(newIns, ins)
-			}
+			newIns = append(newIns, b.Ins[i])
 		}
 
-		// Re-lowering with forward pass for simplicity, matching QBE's final result.
 		var lowerIns []ir.Instruction
 		for i := 0; i < len(newIns); i++ {
 			ins := newIns[i]
-			if ins.Op == ir.Oarg {
-				// Delay emitting Oarg until Ocall
+			if ins.Op == ir.Oarg || ins.Op == ir.Oargc || ins.Op == ir.Oargv {
 				continue
 			}
 			if ins.Op == ir.Ocall {
-				// Find args before this Ocall.
-				// We look back but stop if we hit another Ocall or a block start.
 				args := []ir.Instruction{}
 				for j := i - 1; j >= 0; j-- {
-					if newIns[j].Op == ir.Oarg || newIns[j].Op == ir.Oargc {
+					if newIns[j].Op == ir.Oarg || newIns[j].Op == ir.Oargc || newIns[j].Op == ir.Oargv {
 						args = append([]ir.Instruction{newIns[j]}, args...)
 					} else if newIns[j].Op == ir.Ocall {
-						break // Belongs to a different call
+						break
 					}
 				}
 				t.selcall(f, &lowerIns, args, &ins)
@@ -271,62 +384,92 @@ func (t *ARM64Target) ABI0(f *ir.Function) {
 	}
 }
 
+func (t *ARM64Target) setupRetPtr(f *ir.Function) {
+	if f.RetTy < 0 || f.RetTy >= len(f.Types) || f.Start == nil {
+		return
+	}
+	cr := t.classifyReturn(&f.Types[f.RetTy], f)
+	if cr.class&Cptr == 0 {
+		return
+	}
+	dist := t.allocFrame(f, 8, 8)
+	f.RetPtrSlot = dist
+	store := ir.Instruction{
+		Op: ir.Ostorel, Cls: ir.Kl,
+		Arg: [3]ir.Ref{ir.PhysicalReg(X8), {Kind: ir.RFrame, Val: uint32(dist)}, ir.Undef},
+	}
+	f.Start.Ins = append([]ir.Instruction{store}, f.Start.Ins...)
+}
+
 func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) {
 	var newIns []ir.Instruction
+
 	gp := paramGPR
 	fp := paramFPR
 	stkOff := 0
 
 	for i := 0; i < len(b.Ins); i++ {
 		ins := b.Ins[i]
-		if ins.Op == ir.Opar {
-			var reg int
-			useReg := false
-			if ins.Cls.IsFloat() {
-				if len(fp) > 0 {
-					reg = fp[0]
-					fp = fp[1:]
-					useReg = true
-				}
-			} else if len(gp) > 0 {
-				reg = gp[0]
-				gp = gp[1:]
-				useReg = true
-			}
+		if ins.Op != ir.Opar && ins.Op != ir.Oparc {
+			newIns = append(newIns, ins)
+			continue
+		}
 
-			if useReg {
-				newIns = append(newIns, ir.Instruction{
-					Op: ir.Ocopy, Cls: ins.Cls, To: ins.To,
-					Arg: [3]ir.Ref{ir.PhysicalReg(reg), ir.Undef, ir.Undef},
-				})
-			} else {
-				// Stack parameters arrive in eight-byte slots starting at
-				// the caller's incoming SP. emitMem resolves RArg relative
-				// to x29 once the final prologue size is known.
+		c, ngp, nfp, nstk := t.classifyIns(&ins, gp, fp, stkOff, f)
+		gp, fp, stkOff = ngp, nfp, nstk
+
+		if ins.Op == ir.Opar {
+			if c.class&Cstk != 0 {
 				newIns = append(newIns, ir.Instruction{
 					Op: ir.Oload, Cls: ins.Cls, To: ins.To,
-					Arg: [3]ir.Ref{{Kind: ir.RArg, Val: uint32(stkOff)}, ir.Undef, ir.Undef},
+					Arg: [3]ir.Ref{{Kind: ir.RArg, Val: uint32(c.stkOff)}, ir.Undef, ir.Undef},
 				})
-				stkOff += 8
+			} else {
+				newIns = append(newIns, ir.Instruction{
+					Op: ir.Ocopy, Cls: ins.Cls, To: ins.To,
+					Arg: [3]ir.Ref{ir.PhysicalReg(c.reg[0]), ir.Undef, ir.Undef},
+				})
 			}
-		} else if ins.Op == ir.Oparc {
-			var cr arm64Class
-			ty := &f.Types[ins.Arg[0].Val]
-			if len(gp) == 0 && len(fp) == 0 {
-				// Aggregate stack parameters are not supported yet; keep
-				// the IR valid instead of panicking on register exhaustion.
-				newIns = append(newIns, ins)
-				continue
-			}
-			t.typclass(&cr, ty, &gp, &fp, f)
-			newIns = append(newIns, ir.Instruction{
-				Op: ir.Ocopy, Cls: ir.Kl, To: ins.To,
-				Arg: [3]ir.Ref{ir.PhysicalReg(cr.reg[0]), ir.Undef, ir.Undef},
-			})
-		} else {
-			// Keep other instructions as they are
-			newIns = append(newIns, ins)
+			continue
 		}
+
+		if c.class&Cptr != 0 {
+			if c.class&Cstk != 0 {
+				newIns = append(newIns, ir.Instruction{
+					Op: ir.Oload, Cls: ir.Kl, To: ins.To,
+					Arg: [3]ir.Ref{{Kind: ir.RArg, Val: uint32(c.stkOff)}, ir.Undef, ir.Undef},
+				})
+			} else {
+				newIns = append(newIns, ir.Instruction{
+					Op: ir.Ocopy, Cls: ir.Kl, To: ins.To,
+					Arg: [3]ir.Ref{ir.PhysicalReg(c.reg[0]), ir.Undef, ir.Undef},
+				})
+			}
+			continue
+		}
+
+		var addr ir.Ref
+		if c.class&Cstk != 0 {
+			addr = ir.Ref{Kind: ir.RArg, Val: uint32(c.stkOff)}
+		} else {
+			dist := t.allocFrame(f, int(c.size), int(c.align))
+			addr = ir.Ref{Kind: ir.RFrame, Val: uint32(dist)}
+			for n := uint8(0); n < c.nreg; n++ {
+				off := chunkOffset(&c, n)
+				newIns = append(newIns, ir.Instruction{
+					Op: storeOpForClass(c.cls[n]), Cls: c.cls[n],
+					Arg: [3]ir.Ref{
+						ir.PhysicalReg(c.reg[n]),
+						{Kind: ir.RFrame, Val: uint32(dist - int(off))},
+						ir.Undef,
+					},
+				})
+			}
+		}
+		newIns = append(newIns, ir.Instruction{
+			Op: ir.Ocopy, Cls: ir.Kl, To: ins.To,
+			Arg: [3]ir.Ref{addr, ir.Undef, ir.Undef},
+		})
 	}
 	b.Ins = newIns
 }
@@ -335,100 +478,164 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 	cargs := make([]arm64Class, len(args))
 	gp := paramGPR
 	fp := paramFPR
+	stk := 0
+	variadic := false
 
-	// 1. Classify arguments
-	stk := uint32(0)
 	for i := range args {
-		if args[i].Op == ir.Oargc {
-			t.typclass(&cargs[i], &f.Types[args[i].Arg[0].Val], &gp, &fp, f)
-		} else {
-			// Normal Oarg
-			c := &cargs[i]
-			c.size = 8
-			if t.Apple && !args[i].Cls.IsWide() {
-				c.size = 4
-			}
-			c.align = uint(c.size)
-			c.cls[0] = args[i].Cls
-			if !args[i].Cls.IsFloat() && len(gp) > 0 {
-				c.reg[0] = gp[0]
-				gp = gp[1:]
-				c.nreg = 1
-			} else if args[i].Cls.IsFloat() && len(fp) > 0 {
-				c.reg[0] = fp[0]
-				fp = fp[1:]
-				c.nreg = 1
-			} else {
-				c.class |= Cstk
-			}
+		if args[i].Op == ir.Oargv {
+			variadic = true
+			continue
 		}
-		if (cargs[i].class & Cstk) != 0 {
-			// The ARM64 ABI uses eight-byte stack argument slots.
-			cargs[i].size = 8
-			cargs[i].align = 8
-			stk = (stk + 7) &^ 7
-			stk += 8
+		if variadic {
+			c := arm64Class{class: Cstk, size: 8, align: 8, cls: [4]ir.Class{args[i].Cls}}
+			c.stkOff = alignUpInt(stk, 8)
+			stk = c.stkOff + 8
+			cargs[i] = c
+			continue
 		}
+		cargs[i], gp, fp, stk = t.classifyIns(&args[i], gp, fp, stk, f)
 	}
-	stk = (stk + 15) &^ 15 // 16-byte alignment
+	stk = (stk + 15) &^ 15
 
-	// 2. Adjust SP if stack arguments exist
 	if stk > 0 {
 		*ni = append(*ni, ir.Instruction{
-			Op: ir.Osub, Cls: ir.Kl, To: ir.PhysicalReg(31 /* SP */),
-			Arg: [3]ir.Ref{ir.PhysicalReg(31 /* SP */), ir.NewInt(int32(stk)), ir.Undef},
+			Op: ir.Osub, Cls: ir.Kl, To: ir.PhysicalReg(SP),
+			Arg: [3]ir.Ref{ir.PhysicalReg(SP), ir.NewInt(int32(stk)), ir.Undef},
 		})
 	}
 
-	// 3. Emit register copies and stack stores
-	off := uint32(0)
 	for i := range args {
+		if args[i].Op == ir.Oargv {
+			continue
+		}
 		c := &cargs[i]
-		if (c.class & Cstk) != 0 {
-			off = (off + 7) &^ 7
-			addr := f.NewTmp("abis", ir.Kl)
-			*ni = append(*ni, ir.Instruction{
-				Op: ir.Oadd, Cls: ir.Kl, To: addr,
-				Arg: [3]ir.Ref{ir.PhysicalReg(31 /* SP */), ir.NewInt(int32(off)), ir.Undef},
-			})
-
-			storeOp := ir.Ostorel
-			switch args[i].Cls {
-			case ir.Kw:
-				storeOp = ir.Ostorew
-			case ir.Ks:
-				storeOp = ir.Ostores
-			case ir.Kd:
-				storeOp = ir.Ostored
-			}
-			*ni = append(*ni, ir.Instruction{
-				Op: storeOp, Cls: args[i].Cls,
-				Arg: [3]ir.Ref{args[i].Arg[0], addr, ir.Undef},
-			})
-			off += 8
-		} else {
-			// Register pass
-			for j := uint8(0); j < c.nreg; j++ {
+		if args[i].Op == ir.Oarg {
+			if c.class&Cstk != 0 {
+				addr := f.NewTmp("abis", ir.Kl)
 				*ni = append(*ni, ir.Instruction{
-					Op: ir.Ocopy, Cls: c.cls[j], To: ir.PhysicalReg(c.reg[j]),
+					Op: ir.Oadd, Cls: ir.Kl, To: addr,
+					Arg: [3]ir.Ref{ir.PhysicalReg(SP), ir.NewInt(int32(c.stkOff)), ir.Undef},
+				})
+				*ni = append(*ni, ir.Instruction{
+					Op: storeOpForClass(args[i].Cls), Cls: args[i].Cls,
+					Arg: [3]ir.Ref{args[i].Arg[0], addr, ir.Undef},
+				})
+			} else {
+				*ni = append(*ni, ir.Instruction{
+					Op: ir.Ocopy, Cls: args[i].Cls, To: ir.PhysicalReg(c.reg[0]),
 					Arg: [3]ir.Ref{args[i].Arg[0], ir.Undef, ir.Undef},
 				})
 			}
+			continue
+		}
+
+		value := args[i].Arg[1]
+		if c.class&Cptr != 0 {
+			if c.class&Cstk != 0 {
+				addr := f.NewTmp("abis", ir.Kl)
+				*ni = append(*ni, ir.Instruction{
+					Op: ir.Oadd, Cls: ir.Kl, To: addr,
+					Arg: [3]ir.Ref{ir.PhysicalReg(SP), ir.NewInt(int32(c.stkOff)), ir.Undef},
+				})
+				*ni = append(*ni, ir.Instruction{
+					Op: ir.Ostorel, Cls: ir.Kl,
+					Arg: [3]ir.Ref{value, addr, ir.Undef},
+				})
+			} else {
+				*ni = append(*ni, ir.Instruction{
+					Op: ir.Ocopy, Cls: ir.Kl, To: ir.PhysicalReg(c.reg[0]),
+					Arg: [3]ir.Ref{value, ir.Undef, ir.Undef},
+				})
+			}
+			continue
+		}
+
+		if c.class&Cstk != 0 {
+			addr := f.NewTmp("abis", ir.Kl)
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Oadd, Cls: ir.Kl, To: addr,
+				Arg: [3]ir.Ref{ir.PhysicalReg(SP), ir.NewInt(int32(c.stkOff)), ir.Undef},
+			})
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Oblit, Cls: ir.Kx,
+				Arg: [3]ir.Ref{value, addr, ir.NewInt(int32(c.size))},
+			})
+			continue
+		}
+
+		for n := uint8(0); n < c.nreg; n++ {
+			off := chunkOffset(c, n)
+			addr := f.NewTmp("abis", ir.Kl)
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Oadd, Cls: ir.Kl, To: addr,
+				Arg: [3]ir.Ref{value, ir.NewInt(int32(off)), ir.Undef},
+			})
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Oload, Cls: c.cls[n], To: ir.PhysicalReg(c.reg[n]),
+				Arg: [3]ir.Ref{addr, ir.Undef, ir.Undef},
+			})
 		}
 	}
 
-	// 4. Emit the call
-	*ni = append(*ni, *call)
+	aggTy := -1
+	if call.Arg[1].Kind == ir.RType {
+		aggTy = int(call.Arg[1].Val)
+	}
+	originalTo := call.To
 
-	// 5. Cleanup stack
-	if stk > 0 {
-		*ni = append(*ni, ir.Instruction{
-			Op: ir.Oadd, Cls: ir.Kl, To: ir.PhysicalReg(31 /* SP */),
-			Arg: [3]ir.Ref{ir.PhysicalReg(31 /* SP */), ir.NewInt(int32(stk)), ir.Undef},
-		})
+	if aggTy >= 0 {
+		ty := &f.Types[aggTy]
+		cr := t.classifyReturn(ty, f)
+		size := cr.size
+		if cr.class&Cptr != 0 {
+			size = ty.Size
+		}
+		dist := t.allocFrame(f, int(size), int(cr.align))
+		if cr.class&Cptr != 0 {
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Ocopy, Cls: ir.Kl, To: ir.PhysicalReg(X8),
+				Arg: [3]ir.Ref{{Kind: ir.RFrame, Val: uint32(dist)}, ir.Undef, ir.Undef},
+			})
+		}
+		call.To = ir.Undef
+		call.Arg[1] = ir.Undef
+		call.Cls = ir.Kx
+		*ni = append(*ni, *call)
+		if stk > 0 {
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Oadd, Cls: ir.Kl, To: ir.PhysicalReg(SP),
+				Arg: [3]ir.Ref{ir.PhysicalReg(SP), ir.NewInt(int32(stk)), ir.Undef},
+			})
+		}
+		if cr.class&Cptr == 0 {
+			for n := uint8(0); n < cr.nreg; n++ {
+				off := chunkOffset(&cr, n)
+				*ni = append(*ni, ir.Instruction{
+					Op: storeOpForClass(cr.cls[n]), Cls: cr.cls[n],
+					Arg: [3]ir.Ref{
+						ir.PhysicalReg(cr.reg[n]),
+						{Kind: ir.RFrame, Val: uint32(dist - int(off))},
+						ir.Undef,
+					},
+				})
+			}
+		}
+		if !originalTo.IsUndef() {
+			*ni = append(*ni, ir.Instruction{
+				Op: ir.Ocopy, Cls: ir.Kl, To: originalTo,
+				Arg: [3]ir.Ref{{Kind: ir.RFrame, Val: uint32(dist)}, ir.Undef, ir.Undef},
+			})
+		}
+		return
 	}
 
-	// 6. Handle return
+	*ni = append(*ni, *call)
+	if stk > 0 {
+		*ni = append(*ni, ir.Instruction{
+			Op: ir.Oadd, Cls: ir.Kl, To: ir.PhysicalReg(SP),
+			Arg: [3]ir.Ref{ir.PhysicalReg(SP), ir.NewInt(int32(stk)), ir.Undef},
+		})
+	}
 	if !call.To.IsUndef() {
 		retReg := X0
 		if call.Cls.IsFloat() {

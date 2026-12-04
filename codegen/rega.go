@@ -228,11 +228,11 @@ func (ra *RegAllocator) assign(state *RegState, tid uint32, fav int, calleeSaved
 			regs = append(regs, fpr0+r)
 		}
 	} else {
-		// Priority: callee-saved (x19-x28), then caller-saved x8-x14,
-		// then argument registers x0-x7. x15-x17 are emitter scratch
+		// Priority: callee-saved (x19-x28), then caller-saved x8-x13,
+		// then argument registers x0-x7. x14-x17 are emitter scratch
 		// registers, x18 is reserved by the platform ABI, and x29/x30
 		// are the frame pointer and link register.
-		regs = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 8, 9, 10, 11, 12, 13, 14, 0, 1, 2, 3, 4, 5, 6, 7}
+		regs = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4, 5, 6, 7}
 	}
 	if fav != -1 && fav != forbidden && !state.Live.Has(uint32(fav)) {
 		return ra.takeReg(state, tid, fav)
