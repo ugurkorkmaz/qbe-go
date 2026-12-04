@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-04
+
 ### Added
 
 - `qbe-go -version`, `qbe-go -g` source line directives, and a tag-triggered
