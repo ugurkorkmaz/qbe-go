@@ -107,8 +107,105 @@ func TestDCEKeepsCrossBlockDefinitions(t *testing.T) {
 	}
 }
 
-func TestPhiElimParallelCopies(t *testing.T) {
-	b := builder.NewBuilder("swap")
+// TestGVNRemovesRedundantExpression checks that two identical arithmetic
+// expressions are reduced to one.
+func TestGVNRemovesRedundantExpression(t *testing.T) {
+	b := builder.NewBuilder("gvn")
+	b.Block("start")
+	x := b.Param(ir.Kw, "x")
+	y := b.Param(ir.Kw, "y")
+	_ = b.Add(ir.Kw, x, y)
+	second := b.Add(ir.Kw, x, y)
+	b.Ret(ir.Kw, second)
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+	opt.DCE(f)
+
+	adds := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oadd {
+				adds++
+			}
+		}
+	}
+	if adds != 1 {
+		t.Fatalf("expected one add after GVN, got %d", adds)
+	}
+}
+
+// TestGVNDoesNotCSEAcrossStore makes sure GVN does not merge two loads around
+// a store. Without alias analysis, the second load may observe a new value.
+func TestGVNDoesNotCSEAcrossStore(t *testing.T) {
+	b := builder.NewBuilder("gvn_load")
+	b.Block("start")
+	p := b.Param(ir.Kl, "p")
+	first := b.Load(ir.Kw, p)
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, ir.NewInt(7), p, ir.Undef)
+	second := b.Load(ir.Kw, p)
+	b.Ret(ir.Kw, b.Add(ir.Kw, first, second))
+
+	f := b.Build()
+	analysis.SSA(f)
+	opt.GVN(f)
+
+	loads := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Oload {
+				loads++
+			}
+		}
+	}
+	if loads != 2 {
+		t.Fatalf("expected both loads to survive, got %d", loads)
+	}
+}
+
+// TestCopyPropChains checks that ordinary copy chains and constant copies
+// collapse, leaving uses pointing at the root value.
+func TestCopyPropChains(t *testing.T) {
+	b := builder.NewBuilder("copies")
+	b.Block("start")
+	x := b.Param(ir.Kw, "x")
+	a := b.Copy(ir.Kw, x)
+	c := b.Copy(ir.Kw, a)
+	k := b.Copy(ir.Kw, b.Con(7))
+	b.Ret(ir.Kw, b.Add(ir.Kw, c, k))
+
+	f := b.Build()
+	opt.CopyProp(f)
+
+	copies := 0
+	adds := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			switch ins.Op {
+			case ir.Ocopy:
+				copies++
+			case ir.Oadd:
+				adds++
+				if ins.Arg[0] != x {
+					t.Fatalf("add should read the root value %v, got %v", x, ins.Arg[0])
+				}
+				if ins.Arg[1].Kind != ir.RCon || f.Constants[ins.Arg[1].Val].Val != 7 {
+					t.Fatalf("add should read constant 7, got %v", ins.Arg[1])
+				}
+			}
+		}
+	}
+	if copies != 0 || adds != 1 {
+		t.Fatalf("expected 0 copies and 1 add, got %d copies and %d adds", copies, adds)
+	}
+}
+
+// TestCopyPropMultipleDefinitions makes sure a value assigned in more than one
+// block is not put into the global copy map. PhiElim emits this shape for phi
+// destinations; mapping it used to make the map oscillate forever.
+func TestCopyPropMultipleDefinitions(t *testing.T) {
+	b := builder.NewBuilder("multi_def")
 	start := b.Block("start")
 	left := b.Block("left")
 	right := b.Block("right")
@@ -116,49 +213,121 @@ func TestPhiElimParallelCopies(t *testing.T) {
 
 	b.SetBlock(start)
 	p := b.Param(ir.Kw, "p")
+	q := b.Param(ir.Kw, "q")
+	d := b.Tmp("d", ir.Kw)
 	b.Jnz(p, left, right)
 
 	b.SetBlock(left)
-	lv := b.Copy(ir.Kw, p)
+	b.Ins(ir.Ocopy, ir.Kw, d, p, ir.Undef, ir.Undef)
 	b.Jmp(merge)
 
 	b.SetBlock(right)
-	rv := b.Copy(ir.Kw, p)
+	b.Ins(ir.Ocopy, ir.Kw, d, q, ir.Undef, ir.Undef)
 	b.Jmp(merge)
 
 	b.SetBlock(merge)
+	b.Ret(ir.Kw, d)
+
+	f := b.Build()
+	opt.CopyProp(f)
+
+	copies := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Ocopy {
+				copies++
+			}
+		}
+	}
+	if copies != 2 {
+		t.Fatalf("expected both definitions to survive, got %d copies", copies)
+	}
+}
+
+// TestCopyPropKeepsCopyOfRedefinedSource covers non-SSA input such as
+// test/spill1.ssa. A copy of a repeatedly assigned temporary must stay a
+// copy; replacing uses with the source would see the later definition.
+func TestCopyPropKeepsCopyOfRedefinedSource(t *testing.T) {
+	b := builder.NewBuilder("redefined")
+	b.Block("start")
+	x := b.Param(ir.Kw, "x")
+	a := b.Tmp("a", ir.Kw)
+	b.Ins(ir.Oadd, ir.Kw, a, x, ir.NewInt(1), ir.Undef)
+	c := b.Copy(ir.Kw, a)
+	b.Ins(ir.Oadd, ir.Kw, a, a, ir.NewInt(2), ir.Undef)
+	b.Ret(ir.Kw, b.Add(ir.Kw, c, a))
+
+	f := b.Build()
+	opt.CopyProp(f)
+
+	copies := 0
+	for _, blk := range f.Blocks {
+		for _, ins := range blk.Ins {
+			if ins.Op == ir.Ocopy {
+				copies++
+			}
+		}
+	}
+	if copies != 1 {
+		t.Fatalf("copy of a redefined temporary must survive, got %d copies", copies)
+	}
+}
+
+func TestPhiElimParallelCopies(t *testing.T) {
+	b := builder.NewBuilder("swap")
+	start := b.Block("start")
+	body := b.Block("body")
+
+	b.SetBlock(start)
+	b.Jmp(body)
+
+	b.SetBlock(body)
 	lo := b.Tmp("lo", ir.Kw)
 	hi := b.Tmp("hi", ir.Kw)
-	merge.Phis = []*ir.Phi{
-		{To: lo, Cls: ir.Kw, Args: []ir.Ref{lv, rv}, Blks: []*ir.Block{left, right}},
-		{To: hi, Cls: ir.Kw, Args: []ir.Ref{rv, lv}, Blks: []*ir.Block{left, right}},
+	self := b.Tmp("self", ir.Kw)
+	body.Phis = []*ir.Phi{
+		{To: lo, Cls: ir.Kw, Args: []ir.Ref{ir.NewInt(0), hi}, Blks: []*ir.Block{start, body}},
+		{To: hi, Cls: ir.Kw, Args: []ir.Ref{ir.NewInt(1), lo}, Blks: []*ir.Block{start, body}},
+		{To: self, Cls: ir.Kw, Args: []ir.Ref{ir.NewInt(2), self}, Blks: []*ir.Block{start, body}},
 	}
-	b.Ret(ir.Kw, lo)
+	b.Add(ir.Kw, lo, hi)
+	b.Jmp(body)
 
 	f := b.Build()
 	opt.PhiElim(f)
 
-	// Both sources are read before either destination is written. This is
-	// what makes swap-style phi copies safe.
-	for _, pred := range []*ir.Block{left, right} {
-		var destsSeen int
-		for _, ins := range pred.Ins {
+	// Every source is snapshotted before a destination is written, so the
+	// @body self-edge can swap lo and hi safely.
+	check := func(blk *ir.Block, want int) {
+		t.Helper()
+		var snaps, dests []ir.Instruction
+		for _, ins := range blk.Ins {
 			if ins.Op != ir.Ocopy {
 				continue
 			}
-			if ins.To == lo || ins.To == hi {
-				destsSeen++
-				if destsSeen > 0 && ins.Arg[0].IsTmp() {
-					// Destination copies must read the fresh temporary, not
-					// one of the original values.
-					if ins.Arg[0] == lv || ins.Arg[0] == rv {
-						t.Fatalf("destination copy in @%s reads an original source: %+v", pred.Name, ins)
-					}
-				}
+			switch ins.To {
+			case lo, hi, self:
+				dests = append(dests, ins)
+			default:
+				snaps = append(snaps, ins)
 			}
 		}
-		if destsSeen != 2 {
-			t.Fatalf("expected 2 destination copies in @%s, got %d", pred.Name, destsSeen)
+		if len(snaps) != want || len(dests) != want {
+			t.Fatalf("@%s: expected %d snapshots and %d destination copies, got %d/%d",
+				blk.Name, want, want, len(snaps), len(dests))
+		}
+		snapTmp := make(map[ir.Ref]bool)
+		for _, ins := range snaps {
+			snapTmp[ins.To] = true
+		}
+		for _, ins := range dests {
+			if !snapTmp[ins.Arg[0]] {
+				t.Fatalf("@%s: destination copy does not read a snapshot: %+v", blk.Name, ins)
+			}
 		}
 	}
+	// @start defines all three phis. On the @body self-edge `self` is a
+	// self-assignment and is dropped, leaving two copies.
+	check(start, 3)
+	check(body, 2)
 }

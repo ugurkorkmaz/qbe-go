@@ -290,31 +290,31 @@ func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 	case ir.Ocopy:
 		t.emitCopy(ins, f)
 	case ir.Oload:
-		t.emitMem("ldr", t.formatRef(ins.To, ins.Cls, f), ins.Arg[0], f)
+		t.emitMem("ldr", t.formatRef(ins.To, ins.Cls, f), ins.Arg[0], ins.Off, ins.Cls, f)
 	case ir.Oloadsb:
-		t.emitMem("ldrsb", t.formatRef(ins.To, ins.Cls, f), ins.Arg[0], f)
+		t.emitMem("ldrsb", t.formatRef(ins.To, ins.Cls, f), ins.Arg[0], ins.Off, ins.Cls, f)
 	case ir.Oloadsh:
-		t.emitMem("ldrsh", t.formatRef(ins.To, ins.Cls, f), ins.Arg[0], f)
+		t.emitMem("ldrsh", t.formatRef(ins.To, ins.Cls, f), ins.Arg[0], ins.Off, ins.Cls, f)
 	case ir.Oloadsw:
-		t.emitMem("ldrsw", t.formatRef(ins.To, ir.Kl, f), ins.Arg[0], f)
+		t.emitMem("ldrsw", t.formatRef(ins.To, ir.Kl, f), ins.Arg[0], ins.Off, ir.Kl, f)
 	case ir.Oloadub:
-		t.emitMem("ldrb", t.formatRef(ins.To, ir.Kw, f), ins.Arg[0], f)
+		t.emitMem("ldrb", t.formatRef(ins.To, ir.Kw, f), ins.Arg[0], ins.Off, ir.Kw, f)
 	case ir.Oloaduh:
-		t.emitMem("ldrh", t.formatRef(ins.To, ir.Kw, f), ins.Arg[0], f)
+		t.emitMem("ldrh", t.formatRef(ins.To, ir.Kw, f), ins.Arg[0], ins.Off, ir.Kw, f)
 	case ir.Oloaduw:
-		t.emitMem("ldr", t.formatRef(ins.To, ir.Kw, f), ins.Arg[0], f)
+		t.emitMem("ldr", t.formatRef(ins.To, ir.Kw, f), ins.Arg[0], ins.Off, ir.Kw, f)
 	case ir.Ostoreb:
-		t.emitStore("strb", ins.Arg[0], ins.Arg[1], ir.Kw, f)
+		t.emitStore("strb", ins.Arg[0], ins.Arg[1], ir.Kw, ins.Off, f)
 	case ir.Ostoreh:
-		t.emitStore("strh", ins.Arg[0], ins.Arg[1], ir.Kw, f)
+		t.emitStore("strh", ins.Arg[0], ins.Arg[1], ir.Kw, ins.Off, f)
 	case ir.Ostorew:
-		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Kw, f)
+		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Kw, ins.Off, f)
 	case ir.Ostorel:
-		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Kl, f)
+		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Kl, ins.Off, f)
 	case ir.Ostores:
-		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Ks, f)
+		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Ks, ins.Off, f)
 	case ir.Ostored:
-		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Kd, f)
+		t.emitStore("str", ins.Arg[0], ins.Arg[1], ir.Kd, ins.Off, f)
 	case ir.Oextsb, ir.Oextub, ir.Oextsh, ir.Oextuh, ir.Oextsw, ir.Oextuw:
 		t.emitExt(ins, f)
 	case ir.Oexts:
@@ -467,14 +467,14 @@ func (t *ARM64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 // emitStore writes a value using the store width implied by cls. Constants
 // are materialized before the store so the assembler never sees an invalid
 // immediate operand.
-func (t *ARM64Target) emitStore(cmd string, value, addr ir.Ref, cls ir.Class, f *ir.Function) {
+func (t *ARM64Target) emitStore(cmd string, value, addr ir.Ref, cls ir.Class, off int32, f *ir.Function) {
 	src := ""
 	if cls.IsFloat() {
 		src = t.floatOperand(value, cls, f, scratchFPR0)
 	} else {
 		src = t.intOperand(value, cls, f, scratchGPR0)
 	}
-	t.emitMem(cmd, src, addr, f)
+	t.emitMem(cmd, src, addr, off, cls, f)
 }
 
 // emitExt lowers sign/zero extension pseudo-ops (extsb, extub, ...).
@@ -773,67 +773,121 @@ func (t *ARM64Target) cmpCond(op ir.Opcode) string {
 // Small offsets use the instruction's immediate field. Large offsets are
 // materialized into x16 first. This also handles the limited negative range
 // of unscaled ldr/str.
-func (t *ARM64Target) emitMem(cmd string, r string, addr ir.Ref, f *ir.Function) {
-	if addr.Kind == ir.RArg {
+func (t *ARM64Target) emitMem(cmd string, r string, addr ir.Ref, off int32, cls ir.Class, f *ir.Function) {
+	switch addr.Kind {
+	case ir.RArg:
 		// Incoming stack arguments start right above the caller's SP.
 		// x29 points below the saved frame, so add the prologue size.
-		off := t.prologueSize(f) + int(addr.Val)
-		if off <= 4095 {
-			fmt.Fprintf(t.w(), "\t%s %s, [x29, #%d]\n", cmd, r, off)
-		} else {
-			fmt.Fprintf(t.w(), "\tmov x16, #%d\n", off&0xffff)
-			if off > 0xffff {
-				fmt.Fprintf(t.w(), "\tmovk x16, #%d, lsl #16\n", (off>>16)&0xffff)
-			}
-			fmt.Fprintf(t.w(), "\tadd x16, x29, x16\n")
-			fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
-		}
+		o := t.prologueSize(f) + int(addr.Val) + int(off)
+		t.emitMemBase(cmd, r, "x29", o, cls, f)
 		return
-	}
-	if addr.Kind == ir.RFrame {
-		dist := int(addr.Val)
-		off := -dist
-		if off >= -256 && off <= 255 {
-			fmt.Fprintf(t.w(), "\t%s %s, [x29, #%d]\n", cmd, r, off)
-		} else {
-			fmt.Fprintf(t.w(), "\tmov x16, #%d\n", dist&0xffff)
-			if dist > 0xffff {
-				fmt.Fprintf(t.w(), "\tmovk x16, #%d, lsl #16\n", (dist>>16)&0xffff)
-			}
-			fmt.Fprintf(t.w(), "\tsub x16, x29, x16\n")
-			fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
-		}
+	case ir.RFrame:
+		// Frame addresses are x29 - distance. A folded offset just changes
+		// the distance to the same location.
+		o := -int(addr.Val) + int(off)
+		t.emitMemX29(cmd, r, o, cls)
 		return
-	}
-	if addr.Kind == ir.RSlot {
-		// Spill slots live below x29, inside the frame allocated after the
-		// prologue. They must not overlap the saved x29/x30/callee-saved area.
-		// Unscaled ldr/str offsets are limited to [-256, 255]; larger slots
-		// are addressed through x16.
-		off := -(int(addr.Val) + 1) * 8
-		if off >= -256 && off <= 255 {
-			fmt.Fprintf(t.w(), "\t%s %s, [x29, #%d]\n", cmd, r, off)
-		} else {
-			fmt.Fprintf(t.w(), "\tmov x16, #%d\n", (-off)&0xffff)
-			if -off > 0xffff {
-				fmt.Fprintf(t.w(), "\tmovk x16, #%d, lsl #16\n", ((-off)>>16)&0xffff)
-			}
-			fmt.Fprintf(t.w(), "\tsub x16, x29, x16\n")
-			fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
-		}
+	case ir.RSlot:
+		// Spill slots live below x29 inside the allocated frame.
+		o := -(int(addr.Val)+1)*8 + int(off)
+		t.emitMemX29(cmd, r, o, cls)
 		return
-	}
-
-	switch addr.Kind {
 	case ir.RSym:
 		t.emitSymAddr("x16", t.formatRef(addr, ir.Kl, f))
+		if off != 0 {
+			t.emitAddImm("x16", "x16", int(off))
+		}
 		fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
+		return
 	case ir.RCon, ir.RInt:
 		addrReg := t.intOperand(addr, ir.Kl, f, scratchGPR0)
+		if off != 0 {
+			if addrReg != "x16" {
+				t.emitAddImm("x16", addrReg, int(off))
+			} else {
+				t.emitAddImm("x16", "x16", int(off))
+			}
+			addrReg = "x16"
+		}
 		fmt.Fprintf(t.w(), "\t%s %s, [%s]\n", cmd, r, addrReg)
+		return
 	default:
-		fmt.Fprintf(t.w(), "\t%s %s, [%s]\n", cmd, r, t.formatRef(addr, ir.Kl, f))
+		base := t.formatRef(addr, ir.Kl, f)
+		t.emitMemBase(cmd, r, base, int(off), cls, f)
 	}
+}
+
+// emitMemX29 handles frame/spill addresses. The assembler accepts small
+// signed x29 offsets; larger distances are materialized in x16.
+func (t *ARM64Target) emitMemX29(cmd, r string, off int, cls ir.Class) {
+	if off >= -256 && off <= 255 {
+		fmt.Fprintf(t.w(), "\t%s %s, [x29, #%d]\n", cmd, r, off)
+		return
+	}
+	_ = cls
+	t.emitAddImm("x16", "x29", off)
+	fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
+}
+
+// emitMemBase emits a load/store relative to base plus off.
+// If the offset cannot be encoded in the instruction, it is materialized
+// through the reserved x16 scratch register.
+func (t *ARM64Target) emitMemBase(cmd, r, base string, off int, cls ir.Class, f *ir.Function) {
+	if off == 0 {
+		fmt.Fprintf(t.w(), "\t%s %s, [%s]\n", cmd, r, base)
+		return
+	}
+	if memOffsetFits(cmd, off, cls) {
+		fmt.Fprintf(t.w(), "\t%s %s, [%s, #%d]\n", cmd, r, base, off)
+		return
+	}
+	// Negative or too-large offsets: compute the final address in x16.
+	t.emitAddImm("x16", base, off)
+	fmt.Fprintf(t.w(), "\t%s %s, [x16]\n", cmd, r)
+}
+
+// emitAddImm emits add/sub dst, base, immediate. A non-encodable immediate is
+// loaded into x17 first, so x16 remains available as the destination.
+func (t *ARM64Target) emitAddImm(dst, base string, imm int) {
+	if imm >= 0 && imm <= 4095 {
+		fmt.Fprintf(t.w(), "\tadd %s, %s, #%d\n", dst, base, imm)
+		return
+	}
+	if imm < 0 && -imm <= 4095 {
+		fmt.Fprintf(t.w(), "\tsub %s, %s, #%d\n", dst, base, -imm)
+		return
+	}
+	scratch := "x17"
+	if dst == "x17" {
+		scratch = "x16"
+	}
+	t.emitMoveImm(scratch, uint64(int64(imm)), true)
+	fmt.Fprintf(t.w(), "\tadd %s, %s, %s\n", dst, base, scratch)
+}
+
+// memOffsetFits reports whether ARM64 can encode base+off directly for this
+// instruction. Loads/stores use a scaled unsigned immediate; negative offsets
+// go through the generic address path.
+func memOffsetFits(cmd string, off int, cls ir.Class) bool {
+	if off < 0 || off > 4095 {
+		return false
+	}
+	scale := 1
+	switch cmd {
+	case "ldrb", "strb", "ldrsb":
+		scale = 1
+	case "ldrh", "strh", "ldrsh":
+		scale = 2
+	case "ldrsw":
+		scale = 4
+	default:
+		if cls == ir.Kw || cls == ir.Ks {
+			scale = 4
+		} else {
+			scale = 8
+		}
+	}
+	return off%scale == 0
 }
 
 // emitSymAddr materializes the address of a global symbol.

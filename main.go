@@ -90,7 +90,9 @@ func main() {
 
 		// Target-specific peepholes and generic optimizations.
 		target.Simplify(f)
+		opt.GVN(f)
 		opt.DCE(f)
+		opt.CopyProp(f)
 		opt.PhiElim(f)
 
 		// Map values to registers/stack, then apply the C ABI.

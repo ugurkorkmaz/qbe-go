@@ -25,6 +25,23 @@ All notable changes to this project will be documented in this file.
   TLS descriptors, and `__tlv_bootstrap`.
 - Dynamic-size `alloc` via 16-byte-aligned stack adjustment.
 - Enabled the upstream `env`, `tls`, `vararg1`, and `vararg2` tests.
+- Compile-time benchmarks in `bench/`.
+
+### Changed
+
+- GVN is now part of the default pipeline; it is restricted to pure
+  non-memory expressions until alias analysis is available.
+- The register allocator prefers caller-saved registers for values that do
+  not cross calls, reducing prologue/epilogue save traffic.
+- Spill costs include loop depth, and the safe register limits were raised to
+  22 GPRs / 28 FPRs.
+- `add base, constant` feeding a single load/store is folded into the memory
+  instruction as an address offset.
+- CopyProp is part of the default pipeline and runs before PhiElim. It only
+  propagates single-definition temporaries, so loop-carried phi copies cannot
+  make its copy map oscillate.
+- PhiElim drops self-assignments and keeps snapshot-based parallel copies
+  for swap-style edges.
 
 ### Fixed
 
