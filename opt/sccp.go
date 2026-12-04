@@ -61,7 +61,6 @@ func SCCP(f *ir.Function) {
 	flowWL := []*ir.Block{f.Start}
 	ssaWL := make(map[uint32]bool)
 	blockExec := make([]bool, len(f.Blocks))
-	edgeExec := make(map[string]bool)
 
 	for len(flowWL) > 0 || len(ssaWL) > 0 {
 		if len(flowWL) > 0 {
@@ -73,12 +72,12 @@ func SCCP(f *ir.Function) {
 			blockExec[b.Id] = true
 
 			for _, p := range b.Phis {
-				visitPhi(f, p, states, edgeExec, ssaWL)
+				visitPhi(f, p, states, ssaWL)
 			}
 			for i := range b.Ins {
 				visitIns(f, &b.Ins[i], states, ssaWL)
 			}
-			visitJump(b, states, &flowWL, edgeExec)
+			visitJump(b, &flowWL)
 		} else if len(ssaWL) > 0 {
 			var tid uint32
 			for k := range ssaWL {
@@ -92,20 +91,20 @@ func SCCP(f *ir.Function) {
 				}
 				switch use.Kind {
 				case ir.UPhi:
-					visitPhi(f, use.Phi, states, edgeExec, ssaWL)
+					visitPhi(f, use.Phi, states, ssaWL)
 				case ir.UIns:
 					visitIns(f, use.Ins, states, ssaWL)
 				case ir.UJmp:
-					visitJump(f.Blocks[use.Bid], states, &flowWL, edgeExec)
+					visitJump(f.Blocks[use.Bid], &flowWL)
 				}
 			}
 		}
 	}
-	transform(f, states, blockExec)
+	transform(f, states)
 }
 
 // visitPhi merges the lattice states of all phi arguments.
-func visitPhi(f *ir.Function, p *ir.Phi, states []LatticeState, edgeExec map[string]bool, ssaWL map[uint32]bool) {
+func visitPhi(f *ir.Function, p *ir.Phi, states []LatticeState, ssaWL map[uint32]bool) {
 	if !p.To.IsTmp() {
 		return
 	}
@@ -169,7 +168,7 @@ func visitIns(f *ir.Function, ins *ir.Instruction, states []LatticeState, ssaWL 
 	}
 }
 
-func visitJump(b *ir.Block, states []LatticeState, flowWL *[]*ir.Block, edgeExec map[string]bool) {
+func visitJump(b *ir.Block, flowWL *[]*ir.Block) {
 	if b.S1 != nil {
 		*flowWL = append(*flowWL, b.S1)
 	}
@@ -179,16 +178,10 @@ func visitJump(b *ir.Block, states []LatticeState, flowWL *[]*ir.Block, edgeExec
 }
 
 // transform applies the final lattice information: constants replace
-// temporaries, folded instructions become NOPs, and blocks that were never
-// reachable are emptied.
-func transform(f *ir.Function, states []LatticeState, blockExec []bool) {
+// temporaries, folded instructions become NOPs, constant branches become
+// unconditional jumps, and unreachable blocks are removed.
+func transform(f *ir.Function, states []LatticeState) {
 	for _, b := range f.Blocks {
-		if !blockExec[b.Id] {
-			b.Ins = nil
-			b.Phis = nil
-			b.Jmp = ir.Jump{Type: ir.Jxxx}
-			continue
-		}
 		for _, p := range b.Phis {
 			for i := range p.Args {
 				if p.Args[i].IsTmp() {
@@ -220,5 +213,119 @@ func transform(f *ir.Function, states []LatticeState, blockExec []bool) {
 			}
 		}
 	}
+
+	reachable, edges := reachableSCCP(f, states)
+	var blocks []*ir.Block
+	for _, b := range f.Blocks {
+		if !reachable[b] {
+			continue
+		}
+
+		// Drop phi arguments that arrive on edges which are not executed
+		// after branch folding.
+		var phis []*ir.Phi
+		for _, p := range b.Phis {
+			var args []ir.Ref
+			var blks []*ir.Block
+			for i, arg := range p.Args {
+				if i >= len(p.Blks) {
+					break
+				}
+				pred := p.Blks[i]
+				if pred != nil && edges[[2]uint32{pred.Id, b.Id}] {
+					args = append(args, arg)
+					blks = append(blks, pred)
+				}
+			}
+			if len(args) == 0 {
+				continue
+			}
+			p.Args = args
+			p.Blks = blks
+			phis = append(phis, p)
+		}
+		b.Phis = phis
+
+		// Fold a constant conditional branch into an unconditional jump.
+		if b.Jmp.Type == ir.Jjnz {
+			if s := getLat(f, b.Jmp.Arg, states); s.Kind == LatCon {
+				var target *ir.Block
+				if s.Con.Val != 0 {
+					target = b.S1
+				} else {
+					target = b.S2
+				}
+				if target != nil {
+					b.Jmp.Type = ir.Jjmp
+					b.Jmp.Arg = ir.Undef
+					b.S1 = target
+					b.S2 = nil
+				}
+			}
+		}
+
+		blocks = append(blocks, b)
+	}
+	f.Blocks = blocks
+	f.NBlk = uint32(len(blocks))
+
+	analysis.FillPreds(f)
+	analysis.FillRPO(f)
+	analysis.FillDom(f)
+	analysis.FillFron(f)
 	analysis.Liveness(f)
+	analysis.FillUse(f)
+}
+
+func jumpTargets(f *ir.Function, b *ir.Block, states []LatticeState) []*ir.Block {
+	switch b.Jmp.Type {
+	case ir.Jjmp:
+		if b.S1 != nil {
+			return []*ir.Block{b.S1}
+		}
+	case ir.Jjnz:
+		if s := getLat(f, b.Jmp.Arg, states); s.Kind == LatCon {
+			if s.Con.Val != 0 {
+				if b.S1 != nil {
+					return []*ir.Block{b.S1}
+				}
+			} else if b.S2 != nil {
+				return []*ir.Block{b.S2}
+			}
+			return nil
+		}
+		var out []*ir.Block
+		if b.S1 != nil {
+			out = append(out, b.S1)
+		}
+		if b.S2 != nil {
+			out = append(out, b.S2)
+		}
+		return out
+	}
+	return nil
+}
+
+func reachableSCCP(f *ir.Function, states []LatticeState) (map[*ir.Block]bool, map[[2]uint32]bool) {
+	reachable := make(map[*ir.Block]bool)
+	edges := make(map[[2]uint32]bool)
+	stack := []*ir.Block{f.Start}
+	for len(stack) > 0 {
+		b := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if b == nil || reachable[b] {
+			continue
+		}
+		reachable[b] = true
+		for _, s := range jumpTargets(f, b, states) {
+			if s == nil {
+				continue
+			}
+			edges[[2]uint32{b.Id, s.Id}] = true
+			if !reachable[s] {
+				stack = append(stack, s)
+			}
+		}
+	}
+	return reachable, edges
 }

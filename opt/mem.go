@@ -129,6 +129,97 @@ func (a *memoryAlias) storeRoot(ins *ir.Instruction) (string, bool) {
 	return root, ok
 }
 
+func cloneMem(src map[memKey]ir.Ref) map[memKey]ir.Ref {
+	dst := make(map[memKey]ir.Ref, len(src))
+	for key, val := range src {
+		dst[key] = val
+	}
+	return dst
+}
+
+func intersectMem(a, b map[memKey]ir.Ref) map[memKey]ir.Ref {
+	dst := make(map[memKey]ir.Ref)
+	for key, val := range a {
+		if other, ok := b[key]; ok && other == val {
+			dst[key] = val
+		}
+	}
+	return dst
+}
+
+func memEqual(a, b map[memKey]ir.Ref) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, val := range a {
+		if other, ok := b[key]; !ok || other != val {
+			return false
+		}
+	}
+	return true
+}
+
+// memoryIn computes must-available load results at block entry. An entry is
+// carried across an edge only when the same canonical result is available
+// from every predecessor. This makes the result safe across control-flow
+// joins while preserving the alias rules used by block-local memory GVN.
+func (a *memoryAlias) memoryIn(f *ir.Function) map[*ir.Block]map[memKey]ir.Ref {
+	out := make(map[*ir.Block]map[memKey]ir.Ref, len(f.Blocks))
+	in := make(map[*ir.Block]map[memKey]ir.Ref, len(f.Blocks))
+	for _, b := range f.Blocks {
+		out[b] = make(map[memKey]ir.Ref)
+		in[b] = make(map[memKey]ir.Ref)
+	}
+
+	changed := true
+	for changed {
+		changed = false
+		for _, b := range f.Blocks {
+			var entry map[memKey]ir.Ref
+			if b == f.Start || len(b.Pred) == 0 {
+				entry = make(map[memKey]ir.Ref)
+			} else {
+				entry = cloneMem(out[b.Pred[0]])
+				for _, pred := range b.Pred[1:] {
+					entry = intersectMem(entry, out[pred])
+				}
+			}
+			in[b] = entry
+			next := a.simulateMemory(b, entry)
+			if !memEqual(next, out[b]) {
+				out[b] = next
+				changed = true
+			}
+		}
+	}
+	return in
+}
+
+func (a *memoryAlias) simulateMemory(b *ir.Block, entry map[memKey]ir.Ref) map[memKey]ir.Ref {
+	mem := cloneMem(entry)
+	for i := range b.Ins {
+		ins := &b.Ins[i]
+		if clobbersAllMemory(ins.Op) {
+			clobberAll(mem)
+		}
+		if isStore(ins.Op) {
+			if root, ok := a.storeRoot(ins); ok {
+				clobberRoot(mem, root)
+			} else {
+				clobberAll(mem)
+			}
+		}
+		if isMemoryRead(ins.Op) {
+			if key, ok := a.loadKey(ins); ok {
+				if _, exists := mem[key]; !exists {
+					mem[key] = ins.To
+				}
+			}
+		}
+	}
+	return mem
+}
+
 func clobberAll(mem map[memKey]ir.Ref) {
 	for key := range mem {
 		delete(mem, key)

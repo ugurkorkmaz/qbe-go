@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Cross-block available-load memory GVN using conservative alias roots.
+- SCCP constant branch folding and unreachable-block elimination.
+
 ## [v0.3.0] - 2026-12-04
 
 ### Added

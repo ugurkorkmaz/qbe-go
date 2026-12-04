@@ -277,7 +277,7 @@ The CLI runs the following pipeline for every function:
                     │
                 opt.SCCP    (constant propagation)
                     │
-                opt.GVN    (pure expressions + block-local loads)
+                opt.GVN    (pure expressions + available loads)
                     │
                 opt.DCE
                     │
@@ -308,8 +308,8 @@ there is only one implementation of the pass order and lowering contract.
 | `analysis.Prepare` | Rebuilds CFG predecessors, RPO, dominators, dominance frontiers, liveness, and use/def information for already-SSA parser input. It does not rename temporaries. |
 | `analysis.SSA` | Constructs SSA for builder-created or other non-SSA IR: inserts phis, renames temporaries, and recomputes liveness. |
 | `target.Simplify` | Target-specific peepholes, including `madd`/`msub` fusion, integer identities, and folding `add base, constant` into a single load/store offset. |
-| `opt.SCCP` | Sparse constant propagation followed by DCE. |
-| `opt.GVN` | Scoped value numbering over the dominator tree for pure expressions, plus block-local load CSE using conservative alias roots. |
+| `opt.SCCP` | Sparse constant propagation, constant branch folding, and unreachable-block removal. |
+| `opt.GVN` | Scoped value numbering over the dominator tree for pure expressions, plus available-load dataflow across CFG joins using conservative alias roots. |
 | `opt.DCE` | Iterative dead-code elimination for pure, unused results. |
 | `opt.CopyProp` | Collapses single-definition copy chains and redundant phis. It runs before `PhiElim`. |
 | `opt.PhiElim` | Replaces phi nodes with parallel copies on CFG edges, creating critical-edge blocks when necessary. |
@@ -619,11 +619,11 @@ The default pipeline is designed around correctness first, then code size.
 | Pass | Default? | Purpose |
 |---|---|---|
 | `target.Simplify` | Yes | ARM64 peepholes, including `madd`/`msub` fusion and address folding. |
-| `opt.GVN` | Yes | Value numbering over the dominator tree for pure expressions, plus block-local load CSE with conservative alias roots. |
+| `opt.GVN` | Yes | Value numbering over the dominator tree for pure expressions, plus cross-block available-load CSE with conservative alias roots. |
 | `opt.DCE` | Yes | Remove pure instructions whose results are unused. |
 | `opt.CopyProp` | Yes | Collapse single-definition copy chains and redundant phis. Must run before `PhiElim`. |
 | `opt.PhiElim` | Yes | Replaces phis with parallel copies on CFG edges, including critical-edge splitting. Self-assignments are dropped. |
-| `opt.SCCP` | Yes | Sparse constant propagation for integer operations, copies, and comparisons. |
+| `opt.SCCP` | Yes | Sparse constant propagation for integer operations, copies, and comparisons, plus constant branch folding and unreachable-block removal. |
 | `opt.Fold` | Helper | Constant-folding helpers used by optimization code. |
 
 ### Why the optimizer is conservative
@@ -824,10 +824,10 @@ below are from an Apple M1 development machine running Go 1.27.4.
 
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
-| `BenchmarkParseMandel` | ≈ 65.8 µs/op | 45.8 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 303 µs/op | 238 KB/op | 2,422 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 383 µs/op | 326 KB/op | 2,191 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 59.7 µs/op | 62.6 KB/op | 449 allocs/op |
+| `BenchmarkParseMandel` | ≈ 65.7 µs/op | 45.8 KB/op | 151 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 315 µs/op | 246 KB/op | 2,595 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 389 µs/op | 332 KB/op | 2,332 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 63.0 µs/op | 65.4 KB/op | 505 allocs/op |
 
 The benchmark workloads cover:
 
@@ -855,9 +855,8 @@ The backend currently favors compact, predictable code:
   traffic.
 - **Loop-aware spilling.** Spill costs include loop depth and use/def
   information; the safe limits are 22 GPRs / 28 FPRs.
-- **Block-local memory GVN.** Stable loads are CSE'd within a block using
-  conservative allocation/symbol roots; cross-block memory facts are not
-  propagated.
+- **Available-load memory GVN.** Stable loads are carried across CFG joins
+  only when the same result is available from every predecessor.
 - **Address folding.** `add base, constant` feeding a single load/store becomes
   an offset addressing mode.
 - **Instruction fusion.** ARM64 `madd`/`msub` patterns replace separate
@@ -929,10 +928,10 @@ users can replace any stage while keeping the rest of the pipeline intact.
   validated end-to-end. `-t arm64` emits non-Apple assembly conventions but is
   not covered by the macOS harness.
 - **No AMD64 backend.** `arch/amd64` is a placeholder.
-- **Block-local alias analysis only.** GVN can CSE stable loads within a basic
-  block, but it does not propagate memory facts across control-flow joins.
-- **SCCP is conservative.** It folds constants and copies, but does not yet
-  perform aggressive branch folding or unreachable-block elimination.
+- **Conservative alias roots.** GVN tracks allocation, symbol, frame, and stack
+  roots, but does not yet have field-sensitive points-to analysis.
+- **SCCP is conservative.** It folds constants, copies, and constant branches;
+  more aggressive conditional propagation remains future work.
 - **Not all of QBE is implemented.** The supported subset is defined by the
   parser, backend, and test corpus; unsupported features may fail to parse or
   lower.
@@ -942,8 +941,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
 ### Possible next steps
 
 - A validated non-Apple ARM64 target with ELF conventions and Linux tests.
-- Cross-block alias analysis and memory GVN.
-- More aggressive branch folding and unreachable-block elimination.
+- Field-sensitive points-to analysis and stronger memory optimization.
+- More aggressive conditional constant propagation and loop optimizations.
 - Further register-allocation and copy-coalescing tuning.
 - An AMD64 backend implementing `arch.Target`.
 - More upstream QBE tests and cross-target CI.
@@ -1040,11 +1039,11 @@ pipeline example.
 
 ### Why doesn't GVN merge loads across blocks?
 
-GVN performs block-local memory value numbering today. It tracks distinct
-allocation, symbol, frame, and stack roots, but it deliberately does not carry
-load facts across control-flow joins: a store on a non-dominating path can
-change memory before the join. Cross-block memory GVN needs a proper dataflow
-or memory-SSA analysis.
+GVN carries load facts across control-flow joins only when the same canonical
+result is available from every predecessor. A store on any path invalidates
+the corresponding root, and calls or unknown stores invalidate all remembered
+loads. This is a conservative must-available analysis rather than a
+field-sensitive points-to analysis.
 
 ### How do I add a new backend?
 
