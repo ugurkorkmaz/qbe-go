@@ -661,6 +661,25 @@ QBE_RUNTIME=1 go test ./test -run TestOriginalRuntime -v
 - Expected output and C driver code are extracted from the upstream
   `>>> output` / `>>> driver` comment sections.
 
+### Semantic, differential, and pressure tests
+
+The runtime suite also includes generated tests under `test/`:
+
+- `test/semantic` generates deterministic random programs with a known expected
+  exit code. It covers arithmetic expressions, loops with phis, branches,
+  memory loads/stores, and calls with up to five arguments.
+- `test/differential` compiles the same programs twice: once with the full
+  optimizer and once with optimizations disabled, then compares both results.
+- `test/regalloc` generates high-register-pressure programs around and above
+  the 22-GPR limit, with and without call-live values.
+
+The default `go test ./...` compiles and assembles these cases. Execution is
+opt-in like the upstream runtime corpus:
+
+```sh
+QBE_RUNTIME=1 go test ./test/semantic ./test/differential ./test/regalloc -v
+```
+
 ### Corpus notes
 
 - `dark.ssa` is excluded because upstream QBE skips it on `arm64_apple`.
@@ -690,7 +709,8 @@ go test ./pipeline -run '^$' -fuzz '^FuzzCompileSSA$' -fuzztime=30s
 
 The pipeline target covers parsing, SSA analyses, optimization, spilling, ABI
 lowering, register allocation, and emission. Generated crash corpora are kept
-under the package's `testdata/fuzz/` directory and become regression tests.
+under the package's `testdata/fuzz/` directory and become regression tests. A
+separate nightly workflow runs five-minute fuzz sessions for both targets.
 
 ### Test-only language frontends
 
@@ -719,9 +739,20 @@ go test ./test/frontends/...
 QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
 ```
 
+### Coverage
+
+Coverage is collected in CI for the platform-independent test suite:
+
+```sh
+go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out
+```
+
+The CI workflow uploads `coverage.out` as an artifact.
+
 ### Continuous integration
 
-The workflow in `.github/workflows/ci.yml` runs three jobs:
+The workflow in `.github/workflows/ci.yml` runs four jobs:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   and the opt-in runtime suites.
@@ -729,6 +760,7 @@ The workflow in `.github/workflows/ci.yml` runs three jobs:
   cross-platform build regressions without executing ARM64 binaries.
 - **Fuzz smoke:** short parser and pipeline fuzzing runs to catch panics in
   error-recovery and lowering code.
+- **Coverage:** generates and uploads the coverage profile.
 
 No secrets or external services are required. The same commands can be run
 locally:
@@ -816,6 +848,10 @@ the M1 development machine.
 | `arch/arm64/` | ARM64 lowering, AAPCS64 ABI, peepholes, and assembly emission. |
 | `arch/amd64/` | Stub for a future AMD64 backend. |
 | `test/` | Upstream-derived `.ssa` corpus and safe test harness. |
+| `test/harness/` | Shared compile/assemble/run support for integration tests. |
+| `test/semantic/` | Deterministic random programs with an expected-result oracle. |
+| `test/differential/` | Optimized vs lowering-only pipeline comparisons. |
+| `test/regalloc/` | High-register-pressure programs and spill tests. |
 | `test/frontends/` | Test-only language frontends and their shared harness. |
 | `bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |

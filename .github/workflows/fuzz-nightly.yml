@@ -1,0 +1,35 @@
+name: Nightly fuzz
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Parser and pipeline fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.mod
+      - name: Parser fuzzing
+        run: go test ./parser -run '^$' -fuzz '^FuzzParse$' -fuzztime=5m
+      - name: Pipeline fuzzing
+        run: go test ./pipeline -run '^$' -fuzz '^FuzzCompileSSA$' -fuzztime=5m
+      - name: Upload fuzz crash corpus
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: |
+            parser/testdata/fuzz
+            pipeline/testdata/fuzz
+          if-no-files-found: ignore

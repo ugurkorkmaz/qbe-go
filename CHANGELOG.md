@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Parser and full-pipeline fuzz targets with regression corpus support.
+- Deterministic semantic random-program tests with an expected-result oracle.
+- Differential tests comparing the optimized and lowering-only pipelines.
+- High-register-pressure spill/register-allocation stress tests.
+- Coverage CI job and a nightly fuzz workflow.
+- `pipeline.Options` for compiling with optimizations disabled.
+
+### Fixed
+
+- Reject functions without blocks and guard GVN against a missing entry block,
+  fixing a fuzzer-discovered nil dereference.
+
 ## [v0.2.0] - 2026-12-04
 
 ### Added
@@ -32,9 +46,7 @@ All notable changes to this project will be documented in this file.
   `test/frontends/`, including a `bfc` command and a varied example corpus for
   terminal use.
 - Shared `pipeline` package used by the CLI, tests, benchmarks, and frontends.
-- GitHub Actions CI for macOS arm64 tests/runtime tests, Linux build checks,
-  and short fuzz-smoke runs.
-- Parser and full-pipeline fuzz targets with regression corpus support.
+- GitHub Actions CI for macOS arm64 tests/runtime tests and Linux build checks.
 
 ### Changed
 
@@ -75,8 +87,6 @@ All notable changes to this project will be documented in this file.
 - Fix parallel-copy ordering in phi elimination.
 - Add original QBE test fixtures with safe compile/assemble tests and opt-in
   resource-limited runtime tests.
-- Reject functions without blocks and guard GVN against a missing entry block,
-  fixing a fuzzer-discovered nil dereference.
 
 ## [v0.1.0] - 2026-02-07
 

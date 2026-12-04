@@ -10,6 +10,8 @@ test/brainfuck/bf_test
 
 # Intermediate
 test.ssa
+coverage.out
+coverage.html
 *.swp
 *.DS_Store
 
