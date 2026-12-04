@@ -703,7 +703,17 @@ it through the same backend pipeline as the CLI. They are intentionally kept
 under `test/` rather than exposed as production commands.
 
 The Brainfuck frontend is the reference implementation. It covers loops, phis,
-memory access, libc I/O, and nested control flow. See
+memory access, libc I/O, and nested control flow. It also includes a `bfc`
+command for terminal use:
+
+```sh
+go build -o /tmp/bfc ./test/frontends/bf/cmd/bfc
+/tmp/bfc -o hello.s hello.bf
+cc hello.s -o hello
+./hello
+```
+
+Use `bfc -S` to emit QBE SSA instead of assembly. See
 [`test/frontends/README.md`](test/frontends/README.md) for the frontend API and
 instructions for adding another language.
 
