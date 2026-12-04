@@ -24,7 +24,8 @@ func MemoryOpt(f *ir.Function) {
 	type storeInfo struct {
 		ins      *ir.Instruction
 		value    ir.Ref
-		cls      ir.Class
+		width    int
+		valueCls ir.Class
 		observed bool
 	}
 
@@ -49,18 +50,28 @@ func MemoryOpt(f *ir.Function) {
 					continue
 				}
 				key := storeKey{root, off, width}
-				if old, exists := stores[key]; exists && !old.observed {
-					old.ins.Op = ir.Onop
-					old.ins.Arg = [3]ir.Ref{ir.Undef, ir.Undef, ir.Undef}
-				}
-				// Different offsets in the same root may overlap, so do not
-				// carry facts across an aliasing store.
-				for k := range stores {
-					if k.root == root {
-						delete(stores, k)
+
+				// Drop facts invalidated by this store. If the new store
+				// completely covers an unobserved earlier store to the same
+				// root, that earlier store is dead.
+				for k, old := range stores {
+					if !alias.exactRootsMayAlias(k.root, root) ||
+						!rangesOverlap(k.off, k.width, off, width) {
+						continue
 					}
+					if !old.observed && k.root == root &&
+						k.off >= off && k.off+int64(k.width) <= off+int64(width) {
+						old.ins.Op = ir.Onop
+						old.ins.Arg = [3]ir.Ref{ir.Undef, ir.Undef, ir.Undef}
+					}
+					delete(stores, k)
 				}
-				stores[key] = storeInfo{ins: ins, value: ins.Arg[0], cls: ins.Cls}
+				stores[key] = storeInfo{
+					ins:      ins,
+					value:    ins.Arg[0],
+					width:    width,
+					valueCls: storeValueClass(f, ins),
+				}
 				continue
 			}
 
@@ -69,6 +80,11 @@ func MemoryOpt(f *ir.Function) {
 			}
 			root, off, ok := alias.locate(ins.Arg[0])
 			if !ok {
+				// An unknown load may observe any remembered store.
+				for k, st := range stores {
+					st.observed = true
+					stores[k] = st
+				}
 				continue
 			}
 			off += int64(ins.Off)
@@ -77,24 +93,46 @@ func MemoryOpt(f *ir.Function) {
 			// A load makes any overlapping store observable, preventing
 			// dead-store elimination across the read.
 			for k, st := range stores {
-				if k.root == root && rangesOverlap(k.off, k.width, off, width) {
+				if alias.exactRootsMayAlias(k.root, root) &&
+					rangesOverlap(k.off, k.width, off, width) {
 					st.observed = true
 					stores[k] = st
 				}
 			}
 
-			// Direct loads can consume a same-width, same-class store.
-			if ins.Op != ir.Oload || width == 0 {
-				continue
-			}
 			key := storeKey{root, off, width}
-			if st, exists := stores[key]; exists && st.cls == ins.Cls {
+			if st, exists := stores[key]; exists && loadMatchesStore(ins, st.width, st.valueCls) {
 				ins.Op = ir.Ocopy
+				ins.Cls = st.valueCls
 				ins.Arg = [3]ir.Ref{st.value, ir.Undef, ir.Undef}
 				ins.Off = 0
 				st.observed = true
 				stores[key] = st
 			}
 		}
+	}
+}
+
+func storeValueClass(f *ir.Function, ins *ir.Instruction) ir.Class {
+	if ins.Arg[0].IsTmp() {
+		cls := f.Temps[ins.Arg[0].Val].Cls
+		if cls != ir.Kx {
+			return cls
+		}
+	}
+	return storeClass(ins.Op)
+}
+
+// loadMatchesStore reports whether forwarding the stored value preserves the
+// load's exact result bits. Sign/zero-extending byte and halfword loads are
+// deliberately excluded.
+func loadMatchesStore(ins *ir.Instruction, storedWidth int, storedCls ir.Class) bool {
+	switch ins.Op {
+	case ir.Oload:
+		return loadWidth(ins.Op, ins.Cls) == storedWidth && ins.Cls == storedCls
+	case ir.Oloaduw, ir.Oloadsw:
+		return storedWidth == 4 && storedCls == ir.Kw && ins.Cls == ir.Kw
+	default:
+		return false
 	}
 }

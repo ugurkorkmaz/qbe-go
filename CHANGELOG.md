@@ -16,6 +16,14 @@ All notable changes to this project will be documented in this file.
   are emitted only for swaps and cycles.
 - Call-live values remain in callee-saved registers when they fit, instead of
   always being spilled.
+- Block-local non-SSA repeated definitions are split into fresh SSA names.
+- Small non-overlapping `blit` operations are expanded into load/store pairs.
+- Constant-byte dataflow through local allocations folds fully covered loads.
+- Non-escaping scalar and field allocations are promoted to SSA values.
+- Parameter-pointer alias roots, escape-aware local-allocation aliases, and
+  offset-sensitive forwarding improve load/store optimization.
+- Branches to the following block are elided, and fused conditional branches
+  use inverted conditions for fallthrough.
 
 ### Fixed
 

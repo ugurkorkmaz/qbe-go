@@ -310,10 +310,14 @@ there is only one implementation of the pass order and lowering contract.
 | `parser` | Parses QBE text into functions, data objects, types, blocks, phis, and instructions. Parse errors are recoverable through `Parser.Err()`. |
 | `analysis.Prepare` | Rebuilds CFG predecessors, RPO, dominators, dominance frontiers, liveness, and use/def information for already-SSA parser input. It does not rename temporaries. |
 | `analysis.SSA` | Constructs SSA for builder-created or other non-SSA IR: inserts phis, renames temporaries, and recomputes liveness. |
+| `opt.SplitBlockLocalDefs` | Gives repeated block-local definitions fresh names so later memory passes can treat them as SSA. |
 | `target.Simplify` | Target-specific peepholes, including `madd`/`msub` fusion, integer identities, and folding `add base, constant` into a single load/store offset. |
 | `opt.SCCP` | Sparse constant propagation, constant branch folding, and unreachable-block removal. |
+| `opt.LowerBlits` | Expands small constant-size, non-overlapping `blit`s into loads/stores. |
+| `opt.FoldConstantMemory` | Propagates known bytes through non-escaping local allocations and folds covered loads. |
 | `opt.GVN` | Scoped value numbering over the dominator tree for pure expressions, plus available-load dataflow across CFG joins using conservative alias roots. |
-| `opt.MemoryOpt` | Block-local store-to-load forwarding and dead-store elimination. |
+| `opt.MemoryOpt` | Store-to-load forwarding and dead-store elimination with parameter and local-allocation alias classes. |
+| `opt.PromoteAllocs` | Replaces non-escaping scalar/field allocations with SSA values and removes dead local stores. |
 | `opt.DCE` | Iterative dead-code elimination for pure, unused results. |
 | `opt.CopyProp` | Collapses single-definition copy chains and redundant phis. It runs before `PhiElim`. |
 | `opt.PhiElim` | Replaces phi nodes with parallel copies on CFG edges, creating critical-edge blocks when necessary. |
@@ -329,6 +333,11 @@ The order matters:
 - Use `analysis.Prepare` for parsed `.ssa` input, because it already has explicit
   SSA values and phis.
 - Use `analysis.SSA` for IR built manually through `builder.Builder`.
+- Non-SSA input first gets block-local repeated definitions split into fresh
+  names. Cross-block non-SSA values are left untouched and skip the
+  SSA-dependent memory passes.
+- Blit lowering and constant-memory folding run before GVN so the resulting
+  loads/stores can participate in normal value numbering.
 - Run `CopyProp` **before** `PhiElim`; phi elimination creates parallel copies
   whose semantics a global copy map cannot safely rewrite. `PhiElim` itself
   emits direct copies for independent sources and snapshots only for swaps or
@@ -646,9 +655,13 @@ The default pipeline is designed around correctness first, then code size.
 
 | Pass | Default? | Purpose |
 |---|---|---|
+| `opt.SplitBlockLocalDefs` | Yes | Normalize block-local repeated definitions so SSA-only memory passes can run on common non-SSA input. |
 | `target.Simplify` | Yes | ARM64 peepholes, including `madd`/`msub` fusion and address folding. |
-| `opt.GVN` | Yes | Value numbering over the dominator tree for pure expressions, plus cross-block available-load CSE with conservative alias roots. |
-| `opt.MemoryOpt` | Yes | Block-local store-to-load forwarding and dead-store elimination. |
+| `opt.LowerBlits` | Yes | Expand small constant-size, non-overlapping `blit`s into load/store pairs. |
+| `opt.FoldConstantMemory` | Yes | Track known bytes in non-escaping local allocations and fold covered loads to constants. |
+| `opt.GVN` | Yes | Value numbering over the dominator tree for pure expressions, plus cross-block available-load CSE with alias classes. |
+| `opt.MemoryOpt` | Yes | Store-to-load forwarding and dead-store elimination with parameter and local-allocation alias classes. |
+| `opt.PromoteAllocs` | Yes | Replace non-escaping allocations with SSA values; remove dead local stores. |
 | `opt.DCE` | Yes | Remove pure instructions whose results are unused. |
 | `opt.CopyProp` | Yes | Collapse single-definition copy chains and redundant phis. Must run before `PhiElim`. |
 | `opt.PhiElim` | Yes | Replaces phis with copies on CFG edges, using direct copies for independent sources and snapshots for swaps/cycles. Self-assignments are dropped. |
@@ -657,11 +670,14 @@ The default pipeline is designed around correctness first, then code size.
 
 ### Why the optimizer is conservative
 
-QBE-Go does not yet have a full alias analysis. As a result:
+QBE-Go does not yet have a full points-to analysis. As a result:
 
-- GVN does not merge memory loads across stores, calls, `blit`, or TLS access.
+- Load/store forwarding is a must-analysis over exact roots. Pointer
+  parameters are may-alias with each other and non-local roots; distinct local
+  allocations, frame locations, and symbols are disjoint.
+- Calls, `blit`, and TLS access still clobber all remembered memory facts.
 - Copy propagation only substitutes values with a single definition (or
-  constants), so non-SSA input such as `spill1.ssa` remains correct.
+  constants), so cross-block non-SSA input remains correct.
 - Copy propagation runs before phi elimination, where parallel-copy semantics
   are not yet present.
 
@@ -676,19 +692,21 @@ on the test workloads:
 
 | Workload | Before | After |
 |---|---:|---:|
-| `sum` | 25 ins / 460 B | 22 ins / 423 B |
-| `mandel` | 115 ins / 2310 B | 97 ins / 1990 B |
-| `collatz` | 69 ins / 1327 B | 62 ins / 1245 B |
-| `spill1` | 170 ins / 3195 B | 84 ins / 1434 B |
+| `sum` | 25 ins / 460 B | 20 ins / 403 B |
+| `mandel` | 115 ins / 2310 B | 88 ins / 1885 B |
+| `collatz` | 69 ins / 1327 B | 54 ins / 1155 B |
+| `spill1` | 170 ins / 3195 B | 82 ins / 1418 B |
 | `tls` | 226 ins / 4409 B | 202 ins / 3981 B |
-| `strspn` | 61 ins / 1269 B | 59 ins / 1256 B |
+| `strspn` | 61 ins / 1269 B | 32 ins / 825 B |
+| `load2` | 180 ins / 3674 B | 20 ins / 382 B |
+| `load3` | 66 ins / 1330 B | 31 ins / 653 B |
+| `ldbits` | 61 ins / 1256 B | 21 ins / 558 B |
 
-The `spill1` reduction comes from emitting its loop-carried copies directly,
-coalescing them into one register per value, and keeping all 17 values in
-registers with no stack spills. The other wins come from global coalescing,
-keeping call-live values in callee-saved registers, caller-saved preference for
-short-lived values, GVN, address folding, copy propagation, and `madd`/`msub`
-fusion.
+`strspn` loses its entire fixed frame after allocation promotion, `load2`/`load3`
+collapse their blits and then propagate the copied bytes, and `spill1` keeps all
+17 loop values in registers with no stack spills. The remaining reductions come
+from global coalescing, call-live callee-saved allocation, branch fallthrough
+elision, GVN, address folding, copy propagation, and `madd`/`msub` fusion.
 
 ---
 
@@ -859,10 +877,10 @@ below are from an Apple M1 development machine running Go 1.27.4.
 
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
-| `BenchmarkParseMandel` | ≈ 66.0 µs/op | 45.8 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 288 µs/op | 234 KB/op | 2,332 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 244 µs/op | 199 KB/op | 1,856 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 78.6 µs/op | 90.1 KB/op | 767 allocs/op |
+| `BenchmarkParseMandel` | ≈ 65.8 µs/op | 45.8 KB/op | 151 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 294 µs/op | 243 KB/op | 2,340 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 250 µs/op | 203 KB/op | 1,867 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 80.2 µs/op | 94.8 KB/op | 776 allocs/op |
 
 The benchmark workloads cover:
 
