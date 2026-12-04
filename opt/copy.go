@@ -5,7 +5,7 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
-// CopyProp removes chains such as:
+// CopyProp removes copy chains such as:
 //
 //	%a = copy %b
 //	%c = copy %a
@@ -14,35 +14,97 @@ import (
 // by replacing uses with the root value. It also removes a phi when all of
 // its arguments resolve to the same value.
 //
-// CopyProp is not currently part of the default pipeline. It assumes acyclic
-// copy chains; malformed cyclic aliases would keep findRoot walking forever.
+// CopyProp must run before PhiElim. Phi elimination creates parallel copy
+// groups on CFG edges: the same phi destination is assigned in every
+// predecessor block. A single global copy-of map cannot represent that
+// correctly, and rewriting the source of a destination copy can break swap
+// semantics. Restricting propagation to single-definition temporaries keeps
+// the map valid for normal SSA copies while leaving phi copies untouched.
 func CopyProp(f *ir.Function) {
-	// 1. Build a 'copy-of' map
+	// Most functions have neither explicit copies nor a trivially
+	// redundant phi. Avoid allocating the maps and recomputing liveness for
+	// them.
+	needsWork := false
+	for _, b := range f.Blocks {
+		for i := range b.Ins {
+			if b.Ins[i].Op == ir.Ocopy {
+				needsWork = true
+				break
+			}
+		}
+		for _, p := range b.Phis {
+			if len(p.Args) == 0 {
+				continue
+			}
+			same := true
+			for _, arg := range p.Args[1:] {
+				if arg != p.Args[0] {
+					same = false
+					break
+				}
+			}
+			if same {
+				needsWork = true
+			}
+		}
+		if needsWork {
+			break
+		}
+	}
+	if !needsWork {
+		return
+	}
+
+	// Count definitions. Normal SSA temporaries have exactly one. A phi
+	// destination after PhiElim can have one copy per predecessor; those
+	// values must not enter the global map.
+	defs := make([]int, f.NTmp)
+	for _, b := range f.Blocks {
+		for i := range b.Ins {
+			if b.Ins[i].To.IsTmp() {
+				defs[b.Ins[i].To.Val]++
+			}
+		}
+		for _, p := range b.Phis {
+			if p.To.IsTmp() {
+				defs[p.To.Val]++
+			}
+		}
+	}
+
 	cpy := make([]ir.Ref, f.NTmp)
 	for i := range cpy {
 		cpy[i] = ir.Ref{Kind: ir.RTmp, Val: uint32(i)}
 	}
+	modified := false
 
+	// Copies. Each destination is visited at most once because only temps
+	// with a single definition are candidates. Mapping is therefore
+	// monotone and needs no fixed-point iteration over the CFG.
+	for _, b := range f.Blocks {
+		for i := range b.Ins {
+			ins := &b.Ins[i]
+			if ins.Op != ir.Ocopy || !ins.To.IsTmp() || defs[ins.To.Val] != 1 {
+				continue
+			}
+			root := findRoot(ins.Arg[0], cpy)
+			if root != ins.To && propagatable(root, defs) && !wouldCycle(ins.To, root, cpy) {
+				cpy[ins.To.Val] = root
+				modified = true
+			}
+		}
+	}
+
+	// Phis whose arguments all resolve to the same root are copies too.
+	// Mapping a phi can make another phi redundant, so iterate to a fixed
+	// point. Every update assigns a previously unmapped destination, which
+	// bounds the loop by the number of phis.
 	changed := true
 	for changed {
 		changed = false
 		for _, b := range f.Blocks {
-			// Handle instructions
-			for i := range b.Ins {
-				ins := &b.Ins[i]
-				if ins.Op == ir.Ocopy && ins.To.IsTmp() && ins.Arg[0].IsTmp() {
-					oldRef := ins.To.Val
-					newRef := findRoot(ins.Arg[0], cpy)
-					// Do not create a cycle such as a -> b -> a.
-					if cpy[oldRef] != newRef && !wouldCycle(ins.To, newRef, cpy) {
-						cpy[oldRef] = newRef
-						changed = true
-					}
-				}
-			}
-			// Handle Phis: if all args of a Phi are the same, it's a copy
 			for _, p := range b.Phis {
-				if len(p.Args) == 0 {
+				if !p.To.IsTmp() || defs[p.To.Val] != 1 || len(p.Args) == 0 || cpy[p.To.Val] != p.To {
 					continue
 				}
 				root := findRoot(p.Args[0], cpy)
@@ -53,33 +115,31 @@ func CopyProp(f *ir.Function) {
 						break
 					}
 				}
-				if redundant {
-					oldRef := p.To.Val
-					if cpy[oldRef] != root && !wouldCycle(p.To, root, cpy) {
-						cpy[oldRef] = root
-						changed = true
-					}
+				if redundant && root != p.To && propagatable(root, defs) && !wouldCycle(p.To, root, cpy) {
+					cpy[p.To.Val] = root
+					changed = true
+					modified = true
 				}
 			}
 		}
 	}
 
-	// 2. Apply replacements
+	// Apply replacements.
 	for _, b := range f.Blocks {
-		// Instructions
 		var newIns []ir.Instruction
 		for i := range b.Ins {
 			ins := &b.Ins[i]
-			// Replace uses in any instruction
-			for n := 0; n < 3; n++ {
+			for n := 0; n < len(ins.Arg); n++ {
 				if ins.Arg[n].IsTmp() {
 					ins.Arg[n] = findRoot(ins.Arg[n], cpy)
 				}
 			}
-			// If this was a redundant copy, turn it into NOP
+			// A copy whose destination resolves elsewhere is redundant. A
+			// self-assignment is also a no-op.
 			if ins.Op == ir.Ocopy && ins.To.IsTmp() {
-				if findRoot(ins.To, cpy) != ins.To {
+				if findRoot(ins.To, cpy) != ins.To || ins.Arg[0] == ins.To {
 					ins.Op = ir.Onop
+					modified = true
 					continue
 				}
 			}
@@ -87,11 +147,10 @@ func CopyProp(f *ir.Function) {
 		}
 		b.Ins = newIns
 
-		// Phis
 		var newPhis []*ir.Phi
 		for _, p := range b.Phis {
 			if findRoot(p.To, cpy) != p.To {
-				continue // redundant Phi
+				continue // redundant phi
 			}
 			for i := range p.Args {
 				if p.Args[i].IsTmp() {
@@ -102,7 +161,6 @@ func CopyProp(f *ir.Function) {
 		}
 		b.Phis = newPhis
 
-		// Jump
 		if b.Jmp.Arg.IsTmp() {
 			b.Jmp.Arg = findRoot(b.Jmp.Arg, cpy)
 		}
@@ -110,7 +168,17 @@ func CopyProp(f *ir.Function) {
 
 	// Removing copies changes live ranges. Recompute liveness before the
 	// spill pass uses b.In/b.Out.
-	analysis.Liveness(f)
+	if modified {
+		analysis.Liveness(f)
+	}
+}
+
+// propagatable reports whether a copy source is safe to substitute. A
+// temporary must have a single definition: replacing a use of a copy with a
+// repeatedly redefined temporary would observe a newer value. Constants and
+// other non-temporary references are always safe.
+func propagatable(r ir.Ref, defs []int) bool {
+	return !r.IsTmp() || defs[r.Val] == 1
 }
 
 // findRoot follows the copy map until it reaches a value that maps to

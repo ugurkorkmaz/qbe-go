@@ -14,7 +14,8 @@ The current focus is **Apple Silicon**: `darwin` + `arm64` using the
     float literals, constants, calls, memory operations, `blit`, variadic
     definitions, `alloc`, and thread-local data).
   - CFG/dominator/liveness/SSA analyses.
-  - DCE, GVN, phi elimination, madd/msub fusion, and address folding.
+  - DCE, GVN, copy propagation, phi elimination, madd/msub fusion, and
+    address folding.
   - Register allocation, stack spilling, callee-saved GPR/FPR handling.
   - AAPCS64 scalar and aggregate argument passing:
     - small structures in GPRs,
@@ -77,6 +78,7 @@ target := &arm64.ARM64Target{Apple: true}
 analysis.SSA(f)
 target.Simplify(f)
 opt.DCE(f)
+opt.CopyProp(f)
 opt.PhiElim(f)
 codegen.Spill(f, target)
 target.ABI0(f)

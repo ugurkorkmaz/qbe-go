@@ -32,7 +32,7 @@ The benchmark workloads used during optimization were:
 The optimization pass currently enabled in the CLI pipeline is:
 
 ```text
-Prepare -> Simplify -> GVN -> DCE -> PhiElim
+Prepare -> Simplify -> GVN -> DCE -> CopyProp -> PhiElim
         -> Spill -> ABI0 -> RegAlloc -> Emit
 ```
 

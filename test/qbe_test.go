@@ -187,6 +187,7 @@ func compileFile(t *testing.T, path string) []byte {
 		target.Simplify(f)
 		opt.GVN(f)
 		opt.DCE(f)
+		opt.CopyProp(f)
 		opt.PhiElim(f)
 		codegen.Spill(f, target)
 		target.ABI0(f)

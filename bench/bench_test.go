@@ -59,6 +59,7 @@ func compileSource(tb testing.TB, source string) {
 		target.Simplify(f)
 		opt.GVN(f)
 		opt.DCE(f)
+		opt.CopyProp(f)
 		opt.PhiElim(f)
 		codegen.Spill(f, target)
 		target.ABI0(f)

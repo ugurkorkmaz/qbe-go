@@ -37,8 +37,11 @@ All notable changes to this project will be documented in this file.
   22 GPRs / 28 FPRs.
 - `add base, constant` feeding a single load/store is folded into the memory
   instruction as an address offset.
-- CopyProp is intentionally not in the default pipeline yet because
-  loop-carried phi copies can produce cyclic copy maps.
+- CopyProp is part of the default pipeline and runs before PhiElim. It only
+  propagates single-definition temporaries, so loop-carried phi copies cannot
+  make its copy map oscillate.
+- PhiElim drops self-assignments and keeps snapshot-based parallel copies
+  for swap-style edges.
 
 ### Fixed
 
