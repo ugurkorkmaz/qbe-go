@@ -10,6 +10,15 @@ All notable changes to this project will be documented in this file.
 - `scripts/compare-qbe-object-size.sh` for reproducible C QBE object-size
   comparisons.
 
+### Changed
+
+- Structural and SSA verification now share one scan; block membership uses
+  dense RPO IDs and dominance checks use precomputed tree intervals.
+- SSA verification runs at preparation, allocation promotion, and before
+  lowering; structural verification still runs after every stage.
+- SCCP skips CFG-wide reanalysis when it does not remove an edge or block.
+- Register allocation reuses the liveness produced by ABI lowering.
+
 ## [v0.6.0] - 2026-12-07
 
 This release tightens generated code and broadens runtime coverage: CFG

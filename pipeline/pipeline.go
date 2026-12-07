@@ -96,52 +96,55 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 
 	if !opts.DisableOptimizations {
 		target.Simplify(f)
-		if err := verify("simplify", f, ssa, opts); err != nil {
+		if err := verifyStructure("simplify", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "simplify", f)
 		opt.SCCP(f)
-		if err := verify("SCCP", f, ssa, opts); err != nil {
+		if err := verifyStructure("SCCP", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "SCCP", f)
 		memoryChanged := opt.LowerBlits(f)
-		if err := verify("blit lowering", f, ssa, opts); err != nil {
+		if err := verifyStructure("blit lowering", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "blit lowering", f)
 		if opt.FoldConstantMemory(f) {
 			memoryChanged = true
 		}
-		if err := verify("constant memory", f, ssa, opts); err != nil {
+		if err := verifyStructure("constant memory", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "constant memory", f)
 		if memoryChanged {
 			// Memory folding exposes new integer constants and branches.
 			opt.SCCP(f)
-			if err := verify("SCCP after memory folding", f, ssa, opts); err != nil {
+			if err := verifyStructure("SCCP after memory folding", f, opts); err != nil {
 				return err
 			}
 			debugStage(opts, "SCCP after memory folding", f)
 		}
 		opt.GVN(f)
-		if err := verify("GVN", f, ssa, opts); err != nil {
+		if err := verifyStructure("GVN", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "GVN", f)
 		opt.MemoryOpt(f)
-		if err := verify("memory optimization", f, ssa, opts); err != nil {
+		if err := verifyStructure("memory optimization", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "memory optimization", f)
-		opt.PromoteAllocs(f)
-		if err := verify("stack promotion", f, ssa, opts); err != nil {
+		if opt.PromoteAllocs(f) {
+			if err := verify("stack promotion", f, ssa, opts); err != nil {
+				return err
+			}
+		} else if err := verifyStructure("stack promotion", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "stack promotion", f)
 		opt.DCE(f)
-		if err := verify("DCE", f, ssa, opts); err != nil {
+		if err := verifyStructure("DCE", f, opts); err != nil {
 			return err
 		}
 		debugStage(opts, "DCE", f)
@@ -189,17 +192,25 @@ func debugStage(opts Options, stage string, f *ir.Function) {
 	}
 }
 
+func verifyStructure(stage string, f *ir.Function, opts Options) error {
+	if opts.DisableVerification {
+		return nil
+	}
+	if err := analysis.Verify(f, false); err != nil {
+		return fmt.Errorf("verify after %s: %w", stage, err)
+	}
+	return nil
+}
+
 func verify(stage string, f *ir.Function, ssa bool, opts Options) error {
 	if opts.DisableVerification {
 		return nil
 	}
-	if err := analysis.VerifyFunction(f); err != nil {
-		return fmt.Errorf("verify after %s: %w", stage, err)
-	}
-	if ssa {
-		if err := analysis.VerifySSA(f); err != nil {
+	if err := analysis.Verify(f, ssa); err != nil {
+		if ssa {
 			return fmt.Errorf("verify SSA after %s: %w", stage, err)
 		}
+		return fmt.Errorf("verify after %s: %w", stage, err)
 	}
 	return nil
 }

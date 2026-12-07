@@ -4,7 +4,6 @@ import (
 	"math/bits"
 	"sort"
 
-	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/util"
 )
@@ -85,10 +84,6 @@ func (ra *RegAllocator) allocateGraph() bool {
 			}
 		}
 	}
-
-	// ABI lowering has already run, but recomputing keeps this pass usable
-	// from direct codegen tests as well.
-	analysis.Liveness(ra.F)
 
 	ga := &graphAllocator{
 		f:         ra.F,
