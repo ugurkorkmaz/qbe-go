@@ -407,26 +407,29 @@ func (t *ARM64Target) ABI0(f *ir.Function) {
 	for _, b := range f.Blocks {
 		t.selret(b, f)
 
-		var newIns []ir.Instruction
+		// selret may have appended instructions, but b.Ins is stable from here
+		// on: lowering writes to lowerIns and only replaces b.Ins at the end.
+		lowerIns := make([]ir.Instruction, 0, len(b.Ins))
 		for i := 0; i < len(b.Ins); i++ {
-			newIns = append(newIns, b.Ins[i])
-		}
-
-		var lowerIns []ir.Instruction
-		for i := 0; i < len(newIns); i++ {
-			ins := newIns[i]
-			if ins.Op == ir.Oarg || ins.Op == ir.Oargc || ins.Op == ir.Oarge || ins.Op == ir.Oargv {
+			ins := b.Ins[i]
+			if isArgOp(ins.Op) {
 				continue
 			}
 			switch ins.Op {
 			case ir.Ocall:
-				args := []ir.Instruction{}
+				// Arguments precede the call in program order. Collect them
+				// backwards, skipping non-argument instructions, then restore
+				// their source order for classification.
+				var args []ir.Instruction
 				for j := i - 1; j >= 0; j-- {
-					if newIns[j].Op == ir.Oarg || newIns[j].Op == ir.Oargc || newIns[j].Op == ir.Oarge || newIns[j].Op == ir.Oargv {
-						args = append([]ir.Instruction{newIns[j]}, args...)
-					} else if newIns[j].Op == ir.Ocall {
+					if isArgOp(b.Ins[j].Op) {
+						args = append(args, b.Ins[j])
+					} else if b.Ins[j].Op == ir.Ocall {
 						break
 					}
+				}
+				for l, r := 0, len(args)-1; l < r; l, r = l+1, r-1 {
+					args[l], args[r] = args[r], args[l]
 				}
 				t.selcall(f, &lowerIns, args, &ins)
 			case ir.Ovastart:
@@ -805,4 +808,9 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 			Arg: [3]ir.Ref{ir.PhysicalReg(retReg), ir.Undef, ir.Undef},
 		})
 	}
+}
+
+// isArgOp reports whether op is a call-argument marker consumed by ABI0.
+func isArgOp(op ir.Opcode) bool {
+	return op == ir.Oarg || op == ir.Oargc || op == ir.Oarge || op == ir.Oargv
 }

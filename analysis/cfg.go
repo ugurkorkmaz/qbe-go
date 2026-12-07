@@ -7,7 +7,9 @@ import (
 // FillPreds populates the Pred (Predecessors) slice for each block in the function.
 func FillPreds(f *ir.Function) {
 	for _, b := range f.Blocks {
-		b.Pred = nil
+		// Reuse predecessor storage; CFG passes rebuild these lists often.
+		clear(b.Pred)
+		b.Pred = b.Pred[:0]
 	}
 	for _, b := range f.Blocks {
 		if b.S1 != nil {

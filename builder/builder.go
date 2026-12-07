@@ -16,7 +16,10 @@ type Builder struct {
 // start at 64.
 func NewBuilder(name string) *Builder {
 	f := &ir.Function{Name: name, NTmp: 64, RetTy: -1}
-	f.Temps = make([]ir.Temporary, 64)
+	// Reserve the first 64 IDs for the builder's placeholder temporaries and
+	// give typical functions enough spare capacity to avoid repeated slice
+	// growth. Larger functions still grow normally.
+	f.Temps = make([]ir.Temporary, 64, 112)
 	for i := range f.Temps {
 		f.Temps[i].Slot = -1
 	}

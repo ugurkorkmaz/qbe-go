@@ -23,8 +23,14 @@ func GVN(f *ir.Function) {
 		return
 	}
 
-	// Map from value expression to its canonical temporary
-	valueTable := make(map[string]ir.Ref)
+	// Map from value expression to its canonical temporary. Struct keys avoid
+	// building a formatted string for every instruction.
+	nins := 0
+	for _, b := range f.Blocks {
+		nins += len(b.Ins)
+	}
+	valueTable := make(map[gvnKey]ir.Ref, nins)
+	phiTable := make(map[string]ir.Ref)
 	// Map from temporary to its canonical replacement
 	replacements := make([]ir.Ref, f.NTmp)
 	for i := range replacements {
@@ -39,32 +45,42 @@ func GVN(f *ir.Function) {
 	// We process blocks in Dominator Tree order (DFS). Pure expressions keep
 	// dominator scoping; memory facts are computed by available-load dataflow
 	// for SSA input. Non-SSA input falls back to block-local memory CSE.
+	//
+	// Scope stacks are shared across the recursion: a block appends new keys,
+	// then truncates back to its start on exit.
+	var valueScope []gvnKey
+	var phiScope []string
 	var walk func(b *ir.Block)
 	walk = func(b *ir.Block) {
 		mem := cloneMem(memoryIn[b])
+		valueStart := len(valueScope)
+		phiStart := len(phiScope)
 
-		// Track entries added in this scope to revert later
-		var scopeKeys []string
-
-		addValue := func(expr string, val ir.Ref) {
+		addValue := func(expr gvnKey, val ir.Ref) {
 			if _, exists := valueTable[expr]; !exists {
 				valueTable[expr] = val
-				scopeKeys = append(scopeKeys, expr)
+				valueScope = append(valueScope, expr)
+			}
+		}
+		addPhi := func(expr string, val ir.Ref) {
+			if _, exists := phiTable[expr]; !exists {
+				phiTable[expr] = val
+				phiScope = append(phiScope, expr)
 			}
 		}
 
 		// 1. Process Phis
 		for _, p := range b.Phis {
 			expr := formatPhiExpr(p, replacements)
-			if canonical, ok := valueTable[expr]; ok {
+			if canonical, ok := phiTable[expr]; ok {
 				replacements[p.To.Val] = canonical
 			} else {
-				addValue(expr, p.To)
+				addPhi(expr, p.To)
 			}
 		}
 
 		// 2. Process Instructions
-		var newIns []ir.Instruction
+		newIns := make([]ir.Instruction, 0, len(b.Ins))
 		for i := range b.Ins {
 			ins := &b.Ins[i]
 			// Replace arguments first
@@ -91,7 +107,7 @@ func GVN(f *ir.Function) {
 
 			// CSE pure expressions.
 			if !ins.To.IsUndef() && !ins.HasSideEffects() && !isMemoryRead(ins.Op) {
-				expr := formatInsExpr(ins)
+				expr := formatInsKey(ins)
 				if canonical, ok := valueTable[expr]; ok {
 					replacements[ins.To.Val] = canonical
 					continue // redundant instruction
@@ -120,9 +136,14 @@ func GVN(f *ir.Function) {
 		}
 
 		// 4. Leave Scope: Remove entries added in this block
-		for _, key := range scopeKeys {
+		for _, key := range valueScope[valueStart:] {
 			delete(valueTable, key)
 		}
+		valueScope = valueScope[:valueStart]
+		for _, key := range phiScope[phiStart:] {
+			delete(phiTable, key)
+		}
+		phiScope = phiScope[:phiStart]
 	}
 
 	walk(f.Start)
@@ -142,16 +163,25 @@ func GVN(f *ir.Function) {
 	}
 }
 
-// formatInsExpr builds a stable key for an instruction expression.
+// gvnKey is a comparable instruction-expression key. Using a struct instead
+// of a formatted string keeps CSE off the allocation path.
+type gvnKey struct {
+	op     ir.Opcode
+	cls    ir.Class
+	a1, a2 ir.Ref
+	a3     ir.Ref
+}
+
+// formatInsKey builds a stable key for an instruction expression.
 // Commutative operations normalize operand order so add(a,b) and add(b,a)
 // receive the same key.
-func formatInsExpr(ins *ir.Instruction) string {
+func formatInsKey(ins *ir.Instruction) gvnKey {
 	// Commutative ops should normalize argument order
 	a1, a2, a3 := ins.Arg[0], ins.Arg[1], ins.Arg[2]
 	if isCommutative(ins.Op) && a1.Val > a2.Val {
 		a1, a2 = a2, a1
 	}
-	return fmt.Sprintf("%d:%d:%v:%v:%v", ins.Op, ins.Cls, a1, a2, a3)
+	return gvnKey{op: ins.Op, cls: ins.Cls, a1: a1, a2: a2, a3: a3}
 }
 
 // formatPhiExpr builds a key for a phi. Phi identity includes the argument

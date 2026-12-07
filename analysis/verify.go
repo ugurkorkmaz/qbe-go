@@ -10,16 +10,23 @@ import (
 // definition. The backend accepts some non-SSA input (for example spill1.ssa),
 // so callers can use this to decide whether strict SSA verification applies.
 func IsSSA(f *ir.Function) bool {
-	defs := make([]int, f.NTmp)
+	// Only "zero, one, or more than one" matters, so byte counters with
+	// saturation are enough and halve the allocation size.
+	defs := make([]uint8, f.NTmp)
 	for _, b := range f.Blocks {
 		for _, p := range b.Phis {
 			if p.To.IsTmp() && p.To.Val >= 64 {
-				defs[p.To.Val]++
+				if defs[p.To.Val] < 2 {
+					defs[p.To.Val]++
+				}
 			}
 		}
-		for _, ins := range b.Ins {
+		for i := range b.Ins {
+			ins := &b.Ins[i]
 			if ins.To.IsTmp() && ins.To.Val >= 64 {
-				defs[ins.To.Val]++
+				if defs[ins.To.Val] < 2 {
+					defs[ins.To.Val]++
+				}
 			}
 		}
 	}

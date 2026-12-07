@@ -6,13 +6,13 @@ Compile-time benchmarks use the same phases as the CLI:
 go test ./bench -bench . -benchmem
 ```
 
-Representative v0.6.0 results on an Apple M1 (darwin/arm64), Go 1.27:
+Representative results on an Apple M1 (darwin/arm64), Go 1.27:
 
 ```text
-BenchmarkParseMandel-8       40060 ns/op   45776 B/op    151 allocs/op
-BenchmarkCompileMandel-8    167662 ns/op  218980 B/op   2100 allocs/op
-BenchmarkCompileSpill1-8    150771 ns/op  202361 B/op   1787 allocs/op
-BenchmarkCompileGVNLoop-8     45359 ns/op   83934 B/op    671 allocs/op
+BenchmarkParseMandel-8       21301 ns/op   32208 B/op    149 allocs/op
+BenchmarkCompileMandel-8    100105 ns/op  100518 B/op   1001 allocs/op
+BenchmarkCompileSpill1-8    105335 ns/op   97522 B/op    924 allocs/op
+BenchmarkCompileGVNLoop-8     24177 ns/op   34171 B/op    281 allocs/op
 ```
 
 Runtime behavior is covered by the opt-in harness in `../test`:
