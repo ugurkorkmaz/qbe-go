@@ -181,6 +181,7 @@ func visitJump(b *ir.Block, flowWL *[]*ir.Block) {
 // temporaries, folded instructions become NOPs, constant branches become
 // unconditional jumps, and unreachable blocks are removed.
 func transform(f *ir.Function, states []LatticeState) {
+	cfgChanged := false
 	for _, b := range f.Blocks {
 		for _, p := range b.Phis {
 			for i := range p.Args {
@@ -260,21 +261,29 @@ func transform(f *ir.Function, states []LatticeState) {
 					b.Jmp.Arg = ir.Undef
 					b.S1 = target
 					b.S2 = nil
+					cfgChanged = true
 				}
 			}
 		}
 
 		blocks = append(blocks, b)
 	}
+	if len(blocks) != len(f.Blocks) {
+		cfgChanged = true
+	}
 	f.Blocks = blocks
 	f.NBlk = uint32(len(blocks))
 
-	analysis.FillPreds(f)
-	analysis.FillRPO(f)
-	analysis.FillDom(f)
-	analysis.FillFron(f)
-	analysis.Liveness(f)
+	// Argument/constant rewriting changes use lists and liveness, but only a
+	// removed edge or block invalidates RPO IDs, predecessors, and dominators.
 	analysis.FillUse(f)
+	if cfgChanged {
+		analysis.FillPreds(f)
+		analysis.FillRPO(f)
+		analysis.FillDom(f)
+		analysis.FillFron(f)
+	}
+	analysis.Liveness(f)
 }
 
 func jumpTargets(f *ir.Function, b *ir.Block, states []LatticeState) []*ir.Block {
