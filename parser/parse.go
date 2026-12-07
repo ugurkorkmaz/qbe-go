@@ -320,6 +320,7 @@ func (p *Parser) parseBlock() {
 	if cur := p.builder.CurBlock(); cur != nil && cur != blk && cur.Jmp.Type == ir.Jxxx {
 		cur.Jmp = ir.Jump{Type: ir.Jjmp, Arg: ir.Undef}
 		cur.S1 = blk
+		cur.S2 = nil
 	}
 
 	p.builder.SetBlock(blk)

@@ -41,6 +41,8 @@ All notable changes to this project will be documented in this file.
 
 - Stores of constants or symbol addresses to symbols no longer materialize the
   value and the address through the same scratch register.
+- Blocks ended by a return now clear successors left by an earlier fallthrough
+  or jump, and SCCP ignores out-of-range block references from malformed IR.
 
 ## [v0.6.0] - 2026-12-07
 

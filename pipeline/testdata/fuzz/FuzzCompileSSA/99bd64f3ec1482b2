@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("function b $(){@start%p=b alloc8 7store 0,%p@0000%0=b phi@start 0@done@@done%r=w load%p ret%0}")

@@ -237,7 +237,11 @@ func verify(f *ir.Function, ssa, structural bool) error {
 					return fmt.Errorf("@%s has invalid conditional successors", b.Name)
 				}
 			case ir.Jret, ir.Jretw, ir.Jretl, ir.Jrets, ir.Jretd, ir.Jretc:
-				// Return terminators have no successors.
+				// Return terminators have no successors. A stale S1/S2 from
+				// an earlier fallthrough would confuse CFG analyses.
+				if b.S1 != nil || b.S2 != nil {
+					return fmt.Errorf("@%s return has successors", b.Name)
+				}
 			case ir.Jxxx:
 				return fmt.Errorf("@%s has no terminator", b.Name)
 			}
