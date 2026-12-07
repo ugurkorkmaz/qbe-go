@@ -14,7 +14,7 @@ The project is intentionally small enough to read end-to-end and hackable
 enough to use as a compiler-backend playground. The primary supported target is
 **`darwin/arm64` with the `arm64_apple` ABI**.
 
-> **Project status:** active prototype, latest release **v0.5.0**. The supported
+> **Project status:** active prototype, latest release **v0.6.0**. The supported
 > ARM64 Apple pipeline passes the included upstream QBE corpus: **58
 > compile/assemble tests** and **57 opt-in runtime tests**, plus semantic,
 > differential, ABI, regalloc, frontend, and fuzz suites. Representative object
@@ -73,7 +73,7 @@ approachable:
 
 | | |
 |---|---|
-| **Latest release** | v0.5.0 |
+| **Latest release** | v0.6.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Input** | QBE `.ssa` text or the Go builder API |
@@ -692,9 +692,9 @@ assumptions.
 
 ### Representative code-size wins
 
-As of v0.5.0, emitted assembly sizes on the test workloads compare as follows:
+As of v0.6.0, emitted assembly sizes on the test workloads compare as follows:
 
-| Workload | v0.5.0 | Current |
+| Workload | v0.5.0 | v0.6.0 |
 |---|---:|---:|
 | `sum` | 20 ins / 403 B | 19 ins / 388 B |
 | `mandel` | 88 ins / 1885 B | 84 ins / 1767 B |
@@ -848,7 +848,7 @@ The CI workflow uploads `coverage.out` as an artifact.
 
 ### Releases
 
-The current release is **v0.5.0**. Tagging a commit with `v*` triggers
+The current release is **v0.6.0**. Tagging a commit with `v*` triggers
 `.github/workflows/release.yml`. The
 workflow builds a versioned `darwin/arm64` archive, generates `SHA256SUMS`, and
 publishes both assets to the GitHub release. Release builds inject the tag into

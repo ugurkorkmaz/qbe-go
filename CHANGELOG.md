@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.6.0] - 2026-12-07
+
+This release tightens generated code and broadens runtime coverage: CFG
+cleanup, immediate/swapped compares, a smaller call-live callee-saved budget,
+safer allocation promotion, and lower register-allocation overhead.
 
 ### Added
 
@@ -21,6 +25,11 @@ All notable changes to this project will be documented in this file.
   prologue/epilogue save traffic on small functions.
 - Register-allocation coalescing allocates member lists lazily, reducing
   compile-time allocations.
+
+### Fixed
+
+- Allocation promotion now works for loops that already contain phis; it
+  reconstructs SSA only for the newly promoted fields.
 
 ## [v0.5.0] - 2026-12-05
 
