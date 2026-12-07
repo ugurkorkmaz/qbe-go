@@ -58,10 +58,19 @@ func NewLexer(input string) *Lexer {
 	return &Lexer{input: input, line: 1}
 }
 
-// next consumes and returns one rune, or -1 at end of input.
+// next consumes and returns one rune, or -1 at end of input. QBE syntax is
+// overwhelmingly ASCII, so take a byte fast path before decoding UTF-8.
 func (l *Lexer) next() rune {
 	if l.pos >= len(l.input) {
 		return -1
+	}
+	b := l.input[l.pos]
+	if b < utf8.RuneSelf {
+		l.pos++
+		if b == '\n' {
+			l.line++
+		}
+		return rune(b)
 	}
 	r, size := utf8.DecodeRuneInString(l.input[l.pos:])
 	l.pos += size
@@ -75,6 +84,10 @@ func (l *Lexer) next() rune {
 func (l *Lexer) peek() rune {
 	if l.pos >= len(l.input) {
 		return -1
+	}
+	b := l.input[l.pos]
+	if b < utf8.RuneSelf {
+		return rune(b)
 	}
 	r, _ := utf8.DecodeRuneInString(l.input[l.pos:])
 	return r
@@ -115,7 +128,7 @@ func (l *Lexer) Lex() Token {
 		return l.lexString()
 	}
 
-	if unicode.IsDigit(r) || r == '-' {
+	if isDigitRune(r) || r == '-' {
 		return l.lexNumber(r)
 	}
 
@@ -126,18 +139,30 @@ func (l *Lexer) Lex() Token {
 	return Token{Kind: TokError, Val: fmt.Sprintf("unexpected character %q", r), Line: l.line}
 }
 
-// skipWhitespace consumes spaces, newlines, and # comments.
+// skipWhitespace consumes spaces, newlines, and # comments. The common path
+// scans bytes directly; non-ASCII whitespace falls back to the rune helpers.
 func (l *Lexer) skipWhitespace() {
-	for {
-		r := l.peek()
-		if unicode.IsSpace(r) {
-			l.next()
-		} else if r == '#' { // Comment
-			for l.peek() != '\n' && l.peek() != -1 {
-				l.next()
+	for l.pos < len(l.input) {
+		b := l.input[l.pos]
+		switch b {
+		case ' ', '\t', '\r', '\v', '\f':
+			l.pos++
+		case '\n':
+			l.pos++
+			l.line++
+		case '#':
+			for l.pos < len(l.input) && l.input[l.pos] != '\n' {
+				l.pos++
 			}
-		} else {
-			break
+		default:
+			if b < utf8.RuneSelf {
+				return
+			}
+			r := l.peek()
+			if !unicode.IsSpace(r) {
+				return
+			}
+			l.next()
 		}
 	}
 }
@@ -187,7 +212,7 @@ func (l *Lexer) lexNumber(first rune) Token {
 		}
 		return Token{Kind: TokNumber, Val: l.input[start:l.pos], Line: l.line}
 	}
-	for unicode.IsDigit(l.peek()) {
+	for isDigitRune(l.peek()) {
 		l.next()
 	}
 	return Token{Kind: TokNumber, Val: l.input[start:l.pos], Line: l.line}
@@ -206,7 +231,7 @@ func (l *Lexer) lexString() Token {
 			return Token{Kind: TokError, Val: "unterminated string", Line: l.line}
 		}
 		if r != '\\' {
-			out = append(out, string(r)...)
+			out = utf8.AppendRune(out, r)
 			continue
 		}
 
@@ -252,11 +277,22 @@ func hexVal(r rune) int {
 }
 
 // isIdentStart allows letters, '_', and '.'; QBE labels often contain dots.
+func isDigitRune(r rune) bool {
+	return r >= '0' && r <= '9'
+}
+
 func isIdentStart(r rune) bool {
+	if r < utf8.RuneSelf {
+		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || r == '.'
+	}
 	return unicode.IsLetter(r) || r == '_' || r == '.'
 }
 
 // isIdentChar additionally allows digits, '-' and '$' inside identifiers.
 func isIdentChar(r rune) bool {
+	if r < utf8.RuneSelf {
+		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' || r == '$'
+	}
 	return isIdentStart(r) || unicode.IsDigit(r) || r == '-' || r == '$'
 }
