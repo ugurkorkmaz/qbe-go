@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file.
   lowering; structural verification still runs after every stage.
 - SCCP skips CFG-wide reanalysis when it does not remove an edge or block.
 - Register allocation reuses the liveness produced by ABI lowering.
+- The lexer takes an ASCII fast path for whitespace, identifiers, numbers, and
+  strings instead of decoding UTF-8 for every character.
 
 ## [v0.6.0] - 2026-12-07
 
