@@ -193,6 +193,7 @@ func (b *Builder) Ins(op ir.Opcode, cls ir.Class, to, arg1, arg2, arg3 ir.Ref) {
 func (b *Builder) Jmp(target *ir.Block) {
 	b.cur.Jmp = ir.Jump{Type: ir.Jjmp, Arg: ir.Undef}
 	b.cur.S1 = target
+	b.cur.S2 = nil
 }
 
 // Jnz branches to s1 when arg is nonzero, otherwise to s2.
@@ -205,6 +206,8 @@ func (b *Builder) Jnz(arg ir.Ref, s1, s2 *ir.Block) {
 // Ret terminates the current block with a scalar return.
 // Use RetVoid for a void function and RetAgg for an aggregate pointer return.
 func (b *Builder) Ret(cls ir.Class, arg ir.Ref) {
+	b.cur.S1 = nil
+	b.cur.S2 = nil
 	var jtype ir.JumpType
 	switch cls {
 	case ir.Kw:
@@ -224,12 +227,16 @@ func (b *Builder) Ret(cls ir.Class, arg ir.Ref) {
 // RetVoid terminates the current block with a void return.
 func (b *Builder) RetVoid() {
 	b.cur.Jmp = ir.Jump{Type: ir.Jret, Arg: ir.Undef}
+	b.cur.S1 = nil
+	b.cur.S2 = nil
 }
 
 // RetAgg terminates the current block with an aggregate return. The
 // argument is a pointer to the aggregate value in memory.
 func (b *Builder) RetAgg(arg ir.Ref) {
 	b.cur.Jmp = ir.Jump{Type: ir.Jretc, Arg: arg}
+	b.cur.S1 = nil
+	b.cur.S2 = nil
 }
 
 // Param declares a scalar function parameter. Parameters should be emitted

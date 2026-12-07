@@ -66,6 +66,9 @@ func SCCP(f *ir.Function) {
 		if len(flowWL) > 0 {
 			b := flowWL[0]
 			flowWL = flowWL[1:]
+			if b.Id >= uint32(len(blockExec)) {
+				continue
+			}
 			if blockExec[b.Id] {
 				continue
 			}
@@ -86,7 +89,7 @@ func SCCP(f *ir.Function) {
 				break
 			}
 			for _, use := range f.Temps[tid].Uses {
-				if !blockExec[use.Bid] {
+				if use.Bid >= uint32(len(blockExec)) || !blockExec[use.Bid] {
 					continue
 				}
 				switch use.Kind {
@@ -169,11 +172,18 @@ func visitIns(f *ir.Function, ins *ir.Instruction, states []LatticeState, ssaWL 
 }
 
 func visitJump(b *ir.Block, flowWL *[]*ir.Block) {
-	if b.S1 != nil {
-		*flowWL = append(*flowWL, b.S1)
-	}
-	if b.S2 != nil {
-		*flowWL = append(*flowWL, b.S2)
+	switch b.Jmp.Type {
+	case ir.Jjmp:
+		if b.S1 != nil {
+			*flowWL = append(*flowWL, b.S1)
+		}
+	case ir.Jjnz:
+		if b.S1 != nil {
+			*flowWL = append(*flowWL, b.S1)
+		}
+		if b.S2 != nil {
+			*flowWL = append(*flowWL, b.S2)
+		}
 	}
 }
 
