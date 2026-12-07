@@ -1,12 +1,6 @@
 package arm64
 
-import (
-	"fmt"
-	"io"
-	"os"
-
-	"github.com/ugurkorkmaz/qbe-go/ir"
-)
+import "fmt"
 
 // Register IDs are consecutive: X0..X30, SP, then V0..V31.
 // The first 32 IDs are GPRs; V0 starts at 32. This convention is shared by
@@ -96,42 +90,6 @@ var gpr32Names = []string{
 // Later arguments use the stack. env uses X9 separately.
 var paramGPR = []int{X0, X1, X2, X3, X4, X5, X6, X7}
 var paramFPR = []int{V0, V1, V2, V3, V4, V5, V6, V7}
-
-// ARM64Target is the concrete backend state.
-//
-// Apple enables Mach-O details: underscore symbol prefixes, @PAGE/@PAGEOFF,
-// TLS descriptors, and the Apple variadic calling convention.
-type ARM64Target struct {
-	Apple            bool
-	Debug            bool     // emit source line directives
-	SourceFile       string   // source path used by debug line directives
-	CurrentGlobals   []string // globals list used to resolve RSym references
-	Out              io.Writer
-	PendingCmp       *ir.Instruction // comparison delayed for branch fusion
-	blitSeq          uint32          // unique labels for inline blit loops
-	fileEmitted      bool            // .file directive has been written
-	stackNoteEmitted bool            // ELF .note.GNU-stack has been written
-	varargSaveDist   int             // distance to AAPCS64 register save area
-	varargGP         int             // GP registers consumed by named parameters
-	varargFP         int             // FP registers consumed by named parameters
-	err              error           // first unsupported-opcode/data error
-}
-
-// w returns the configured output or stdout.
-func (t *ARM64Target) w() io.Writer {
-	if t.Out != nil {
-		return t.Out
-	}
-	return os.Stdout
-}
-
-// Name returns the CLI target name.
-func (t *ARM64Target) Name() string {
-	if t.Apple {
-		return "arm64_apple"
-	}
-	return "arm64"
-}
 
 // Register file bounds used by codegen and spilling.
 func (t *ARM64Target) GPR0() int { return X0 }
