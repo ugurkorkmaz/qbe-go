@@ -15,6 +15,16 @@ func (t *ARM64Target) symPrefix() string {
 	return ""
 }
 
+// emitELFStackNote marks the ELF stack as non-executable. GNU ld warns when
+// this note is missing, and some hardened toolchains reject such objects.
+func (t *ARM64Target) emitELFStackNote() {
+	if t.Apple || t.stackNoteEmitted {
+		return
+	}
+	fmt.Fprintf(t.w(), ".section .note.GNU-stack,\"\",%%progbits\n")
+	t.stackNoteEmitted = true
+}
+
 // Emit writes one function as assembly.
 //
 // The layout is:
@@ -32,6 +42,7 @@ func (t *ARM64Target) symPrefix() string {
 func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
 	pfx := t.symPrefix()
+	t.emitELFStackNote()
 	if t.Debug && !t.fileEmitted && t.SourceFile != "" {
 		fmt.Fprintf(t.w(), ".file 1 %q\n", t.SourceFile)
 		t.fileEmitted = true
@@ -39,6 +50,9 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	fmt.Fprintf(t.w(), ".text\n")
 	if f.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, f.Name)
+	}
+	if !t.Apple {
+		fmt.Fprintf(t.w(), ".type %s%s, %%function\n", pfx, f.Name)
 	}
 	fmt.Fprintf(t.w(), ".p2align 2\n")
 	fmt.Fprintf(t.w(), "%s%s:\n", pfx, f.Name)
@@ -76,6 +90,9 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 			next = f.Blocks[i+1]
 		}
 		t.emitJump(b, f, next)
+	}
+	if !t.Apple {
+		fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, f.Name, pfx, f.Name)
 	}
 	return t.err
 }
@@ -474,7 +491,9 @@ func (t *ARM64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 
 	if src.Kind == ir.RFrame {
 		dist := int(src.Val)
-		if dist <= 4095 {
+		if dist == 0 {
+			fmt.Fprintf(t.w(), "\tmov %s, x29\n", dst)
+		} else if dist <= 4095 {
 			fmt.Fprintf(t.w(), "\tadd %s, x29, #-%d\n", dst, dist)
 		} else {
 			fmt.Fprintf(t.w(), "\tmov x16, #%d\n", dist&0xffff)
@@ -537,7 +556,10 @@ func (t *ARM64Target) emitStore(cmd string, value, addr ir.Ref, cls ir.Class, of
 	if cls.IsFloat() {
 		src = t.floatOperand(value, cls, f, scratchFPR0)
 	} else {
-		src = t.intOperand(value, cls, f, scratchGPR0)
+		// emitMem may use x16 to materialize the address. Keep the value in
+		// a different scratch register so a constant or symbol value cannot
+		// be clobbered before the store executes.
+		src = t.intOperand(value, cls, f, scratchGPR1)
 	}
 	t.emitMem(cmd, src, addr, off, cls, f)
 }
@@ -727,14 +749,20 @@ func (t *ARM64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
 // The bootstrap call clobbers caller-saved registers. Spill marks live
 // values across Otlsaddr so this sequence is safe.
 func (t *ARM64Target) emitTlsAddr(ins ir.Instruction, f *ir.Function) {
+	sym := t.formatRef(ins.Arg[0], ir.Kl, f)
+	dst := t.formatRef(ins.To, ir.Kl, f)
 	if !t.Apple {
-		if t.err == nil {
-			t.err = fmt.Errorf("arm64: thread-local storage is only supported on arm64_apple")
+		// ELF initial-exec TLS. The GOT holds the module-relative offset;
+		// adding the thread pointer yields this thread's address.
+		fmt.Fprintf(t.w(), "\tadrp x0, :gottprel:%s\n", sym)
+		fmt.Fprintf(t.w(), "\tldr x0, [x0, :gottprel_lo12:%s]\n", sym)
+		fmt.Fprintf(t.w(), "\tmrs x1, tpidr_el0\n")
+		fmt.Fprintf(t.w(), "\tadd x0, x1, x0\n")
+		if dst != "x0" {
+			fmt.Fprintf(t.w(), "\tmov %s, x0\n", dst)
 		}
 		return
 	}
-	sym := t.formatRef(ins.Arg[0], ir.Kl, f)
-	dst := t.formatRef(ins.To, ir.Kl, f)
 	fmt.Fprintf(t.w(), "\tadrp x0, %s@TLVPPAGE\n", sym)
 	fmt.Fprintf(t.w(), "\tldr x0, [x0, %s@TLVPPAGEOFF]\n", sym)
 	fmt.Fprintf(t.w(), "\tldr x8, [x0]\n")
@@ -1018,17 +1046,32 @@ func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 // thread variable.
 func (t *ARM64Target) EmitData(d *ir.Data) {
 	pfx := t.symPrefix()
+	t.emitELFStackNote()
+
 	if d.Thread {
-		fmt.Fprintf(t.w(), ".section __DATA,__thread_vars,thread_local_variables\n")
-		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
-		fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
-		fmt.Fprintf(t.w(), "\t.quad __tlv_bootstrap\n")
-		fmt.Fprintf(t.w(), "\t.quad 0\n")
-		fmt.Fprintf(t.w(), "\t.quad %s%s$tlv$init\n", pfx, d.Label)
-		fmt.Fprintf(t.w(), ".section __DATA,__thread_data,thread_local_regular\n")
+		if t.Apple {
+			fmt.Fprintf(t.w(), ".section __DATA,__thread_vars,thread_local_variables\n")
+			fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
+			fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
+			fmt.Fprintf(t.w(), "\t.quad __tlv_bootstrap\n")
+			fmt.Fprintf(t.w(), "\t.quad 0\n")
+			fmt.Fprintf(t.w(), "\t.quad %s%s$tlv$init\n", pfx, d.Label)
+			fmt.Fprintf(t.w(), ".section __DATA,__thread_data,thread_local_regular\n")
+			fmt.Fprintf(t.w(), ".p2align 3\n")
+			fmt.Fprintf(t.w(), "%s%s$tlv$init:\n", pfx, d.Label)
+			t.emitDataItems(d.Items, pfx)
+			return
+		}
+
+		fmt.Fprintf(t.w(), ".section .tdata,\"awT\",%%progbits\n")
+		if d.Exported {
+			fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
+		}
+		fmt.Fprintf(t.w(), ".type %s%s, %%tls_object\n", pfx, d.Label)
 		fmt.Fprintf(t.w(), ".p2align 3\n")
-		fmt.Fprintf(t.w(), "%s%s$tlv$init:\n", pfx, d.Label)
+		fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
 		t.emitDataItems(d.Items, pfx)
+		fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, d.Label, pfx, d.Label)
 		return
 	}
 
@@ -1036,9 +1079,15 @@ func (t *ARM64Target) EmitData(d *ir.Data) {
 	if d.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
 	}
+	if !t.Apple {
+		fmt.Fprintf(t.w(), ".type %s%s, %%object\n", pfx, d.Label)
+	}
 	fmt.Fprintf(t.w(), ".p2align 3\n")
 	fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
 	t.emitDataItems(d.Items, pfx)
+	if !t.Apple {
+		fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, d.Label, pfx, d.Label)
+	}
 }
 
 // emitDataItems writes the individual bytes/words/strings of a data object.

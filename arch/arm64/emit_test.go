@@ -375,6 +375,48 @@ func TestBranchFusionNotAtBlockEnd(t *testing.T) {
 	assertContains(t, asm, "cset ")
 }
 
+// A store whose value is a constant and whose address is a symbol used to
+// materialize both through x16: the address clobbered the value before the
+// store. They must use distinct scratch registers.
+func TestStoreConstantToSymbolKeepsValueScratch(t *testing.T) {
+	b := builder.NewBuilder("store_symbol")
+	b.Block("start")
+	b.Ins(ir.Ostorew, ir.Kw, ir.Undef, ir.NewInt(7), ir.Ref{Kind: ir.RSym, Val: 0}, ir.Undef)
+	b.RetVoid()
+	f := b.Build()
+	f.Exported = true
+
+	asm := compileWithGlobals(t, f, &arm64.ARM64Target{Apple: false}, []string{"g"})
+	assertContains(t, asm, "movz w17, #7")
+	assertContains(t, asm, "adrp x16, g")
+	assertContains(t, asm, "str w17, [x16]")
+}
+
+// ELF output needs symbol types, sizes, and a non-executable stack note.
+func TestELFSectionsAndSymbolTypes(t *testing.T) {
+	var buf bytes.Buffer
+	tgt := &arm64.ARM64Target{Apple: false}
+	tgt.Out = &buf
+	tgt.EmitData(&ir.Data{
+		Label:    "g",
+		Exported: true,
+		Items:    []ir.DataItem{{Type: "w", Value: 42}},
+	})
+	tgt.EmitData(&ir.Data{
+		Label:  "tlsv",
+		Thread: true,
+		Items:  []ir.DataItem{{Type: "w", Value: 7}},
+	})
+
+	asm := buf.String()
+	assertContains(t, asm, ".note.GNU-stack")
+	assertContains(t, asm, ".type g, %object")
+	assertContains(t, asm, ".size g, .-g")
+	assertContains(t, asm, ".section .tdata")
+	assertContains(t, asm, ".type tlsv, %tls_object")
+	assertContains(t, asm, ".size tlsv, .-tlsv")
+}
+
 func TestAppleSymbolPrefix(t *testing.T) {
 	b := builder.NewBuilder("sym")
 	b.Block("start")

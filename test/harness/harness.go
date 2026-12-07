@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,20 @@ import (
 )
 
 const outputLimit = 256 << 10
+
+// Target returns the ARM64 target used by integration tests. QBE_TARGET can
+// force "arm64" (ELF/AAPCS64) or "arm64_apple" (Mach-O); otherwise the host
+// ABI is selected.
+func Target() *arm64.ARM64Target {
+	apple := runtime.GOOS == "darwin"
+	switch os.Getenv("QBE_TARGET") {
+	case "arm64_apple":
+		apple = true
+	case "arm64", "arm64_linux":
+		apple = false
+	}
+	return &arm64.ARM64Target{Apple: apple}
+}
 
 // RequireCC skips the test when no C compiler is available.
 func RequireCC(t testing.TB) {
@@ -37,7 +52,7 @@ func CompileSSA(t testing.TB, ssa []byte) []byte {
 // CompileSSAWithOptions compiles QBE SSA with explicit pipeline options.
 func CompileSSAWithOptions(t testing.TB, ssa []byte, opts pipeline.Options) []byte {
 	t.Helper()
-	target := &arm64.ARM64Target{Apple: true}
+	target := Target()
 	var out bytes.Buffer
 	target.Out = &out
 	if err := pipeline.CompileSSAWithOptions(ssa, target, opts); err != nil {

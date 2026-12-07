@@ -11,6 +11,9 @@ All notable changes to this project will be documented in this file.
   comparisons.
 - `scripts/compare-qbe-compile-time.sh` for reproducible compile-time
   comparisons against the C QBE reference.
+- Linux ARM64 ELF target (`-t arm64`): AAPCS64 variadic functions, initial-exec
+  TLS, `.type`/`.size` metadata, and non-executable stack notes.
+- Native `ubuntu-24.04-arm` CI job for compile, assemble, and runtime tests.
 
 ### Changed
 
@@ -31,6 +34,13 @@ All notable changes to this project will be documented in this file.
   avoid repeated slice growth.
 - The lexer takes an ASCII fast path for whitespace, identifiers, numbers, and
   strings instead of decoding UTF-8 for every character.
+- The ARM64 harness selects `arm64_apple` on macOS and Linux ELF/AAPCS64
+  elsewhere, and the runtime corpus now runs on Linux ARM64.
+
+### Fixed
+
+- Stores of constants or symbol addresses to symbols no longer materialize the
+  value and the address through the same scratch register.
 
 ## [v0.6.0] - 2026-12-07
 
