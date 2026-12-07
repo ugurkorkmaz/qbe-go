@@ -4,13 +4,24 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Cancel superseded runs for the same branch/PR. This frees scarce macOS
+# runner capacity instead of testing a commit that has already been replaced.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos-arm64:
     name: Test (macOS arm64)
+    # GitHub-hosted macOS arm64 capacity is limited. The same commit was
+    # already tested on its PR, so the post-merge push does not compete for a
+    # second runner. workflow_dispatch keeps a manual full run available.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
