@@ -102,15 +102,19 @@ var paramFPR = []int{V0, V1, V2, V3, V4, V5, V6, V7}
 // Apple enables Mach-O details: underscore symbol prefixes, @PAGE/@PAGEOFF,
 // TLS descriptors, and the Apple variadic calling convention.
 type ARM64Target struct {
-	Apple          bool
-	Debug          bool     // emit source line directives
-	SourceFile     string   // source path used by debug line directives
-	CurrentGlobals []string // globals list used to resolve RSym references
-	Out            io.Writer
-	PendingCmp     *ir.Instruction // comparison delayed for branch fusion
-	blitSeq        uint32          // unique labels for inline blit loops
-	fileEmitted    bool            // .file directive has been written
-	err            error           // first unsupported-opcode/data error
+	Apple            bool
+	Debug            bool     // emit source line directives
+	SourceFile       string   // source path used by debug line directives
+	CurrentGlobals   []string // globals list used to resolve RSym references
+	Out              io.Writer
+	PendingCmp       *ir.Instruction // comparison delayed for branch fusion
+	blitSeq          uint32          // unique labels for inline blit loops
+	fileEmitted      bool            // .file directive has been written
+	stackNoteEmitted bool            // ELF .note.GNU-stack has been written
+	varargSaveDist   int             // distance to AAPCS64 register save area
+	varargGP         int             // GP registers consumed by named parameters
+	varargFP         int             // FP registers consumed by named parameters
+	err              error           // first unsupported-opcode/data error
 }
 
 // w returns the configured output or stdout.

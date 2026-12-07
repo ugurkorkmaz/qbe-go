@@ -3,7 +3,7 @@
 [![CI](https://github.com/ugurkorkmaz/qbe-go/actions/workflows/ci.yml/badge.svg)](https://github.com/ugurkorkmaz/qbe-go/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ugurkorkmaz/qbe-go?sort=semver)](https://github.com/ugurkorkmaz/qbe-go/releases/latest)
 
-**A pure-Go implementation of the QBE compiler backend, focused on Apple Silicon.**
+**A pure-Go implementation of the QBE compiler backend for ARM64.**
 
 QBE-Go translates QBE's compact `.ssa` intermediate representation into ARM64
 assembly. It is written entirely in Go, has no CGO or third-party dependencies,
@@ -11,15 +11,17 @@ and is organized as a set of embeddable packages: parser, IR, analyses,
 optimizations, register allocation, spilling, ABI lowering, and code emission.
 
 The project is intentionally small enough to read end-to-end and hackable
-enough to use as a compiler-backend playground. The primary supported target is
-**`darwin/arm64` with the `arm64_apple` ABI**.
+enough to use as a compiler-backend playground. The primary target is
+**`darwin/arm64` with the `arm64_apple` ABI**. The Linux ARM64 ELF target
+(`arm64`, AAPCS64) shares the same backend, optimizations, and register
+allocator and is validated by the same compile/assemble/runtime suite.
 
-> **Project status:** active prototype, latest release **v0.6.0**. The supported
-> ARM64 Apple pipeline passes the included upstream QBE corpus: **58
-> compile/assemble tests** and **57 opt-in runtime tests**, plus semantic,
-> differential, ABI, regalloc, frontend, and fuzz suites. Representative object
-> sizes now track C QBE closely. Non-Apple targets are experimental, and
-> non-ARM64 targets are not implemented.
+> **Project status:** active prototype, latest release **v0.6.0**. The ARM64
+> pipeline passes the included upstream QBE corpus on both macOS arm64 and
+> Linux arm64: **58 compile/assemble tests** and **57 opt-in runtime tests**,
+> plus semantic, differential, ABI, regalloc, frontend, and fuzz suites on the
+> primary macOS target. Representative object sizes now track C QBE closely.
+> Non-ARM64 targets are not implemented.
 
 ---
 
@@ -76,8 +78,9 @@ approachable:
 | **Latest release** | v0.6.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
+| **Secondary target** | `linux/arm64`, target name `arm64` (ELF/AAPCS64) |
 | **Input** | QBE `.ssa` text or the Go builder API |
-| **Output** | ARM64 assembly (Mach-O conventions on Apple) |
+| **Output** | ARM64 assembly (Mach-O on Apple, ELF on Linux) |
 | **Dependencies** | Go standard library only |
 | **C compiler** | Only needed to assemble/link tests and generated programs |
 | **License** | Apache 2.0 |
@@ -86,12 +89,12 @@ approachable:
 
 ## Project Status
 
-The primary supported path is the Apple ARM64 backend:
+The primary supported path is Apple ARM64; Linux ARM64 uses the same backend with ELF/AAPCS64 conventions:
 
 | Target | CLI name | Status |
 |---|---|---|
 | macOS on Apple Silicon | `arm64_apple` | **Primary target.** Compiled, assembled, and runtime-tested. |
-| Generic ARM64 assembly | `arm64` | Assembly emission exists for non-Apple naming, but it is not covered by the macOS test harness. Treat it as experimental. |
+| Linux on ARM64 | `arm64` | ELF/AAPCS64 target. Compiled, assembled, and runtime-tested on `ubuntu-24.04-arm`. |
 | AMD64 | — | `arch/amd64` is a stub. |
 | Other architectures | — | Not implemented. |
 
@@ -101,10 +104,10 @@ The backend covers:
 - AAPCS64 scalar argument passing and returns.
 - Aggregates: small GPR/FPR values, HFAs in FPRs, large values by reference,
   `sret`, and stack-passed aggregates.
-- Variadic calls and variadic function definitions using the Apple ARM64
-  stack-based `va_list` convention.
+- Variadic calls and variadic function definitions using Apple's stack-based
+  `va_list` and the standard AAPCS64 register/stack `va_list`.
 - `env` arguments through `x9`.
-- Mach-O thread-local storage with TLS descriptors.
+- Mach-O TLS descriptors and ELF initial-exec thread-local storage.
 - Constant-size and dynamic `alloc`.
 - Original QBE aggregate/memory tests (`abi1`–`abi9`, `mem1`–`mem3`) plus
   selected extension tests (`env`, `tls`, `vararg1`, `vararg2`).
@@ -119,9 +122,9 @@ Known exclusions and deliberate limitations are listed in
 ### Requirements
 
 - Go **1.25.5 or newer**.
-- macOS on Apple Silicon for the supported `arm64_apple` target.
-- A C compiler (`cc`, normally clang from Xcode Command Line Tools) to assemble
-  and link generated assembly, and to run the test harness.
+- macOS on Apple Silicon for `arm64_apple`, or Linux on ARM64 for `arm64`.
+- A C compiler (`cc`, normally clang from Xcode Command Line Tools or GCC on
+  Linux) to assemble and link generated assembly, and to run the test harness.
 
 The compiler itself does not require a C compiler or CGO.
 
@@ -254,7 +257,7 @@ Examples:
 # Explicitly select the Apple ARM64 backend.
 ./qbe-go -t arm64_apple -o out.s input.ssa
 
-# Emit plain ARM64 assembly conventions (experimental, not Apple-tested).
+# Emit ELF/AAPCS64 assembly for Linux ARM64.
 ./qbe-go -t arm64 -o out.s input.ssa
 ```
 
@@ -272,8 +275,8 @@ For each input file, QBE-Go emits:
    original QBE block.
 
 The generated file is ordinary ARM64 assembly and can be assembled by the
-platform toolchain. Apple mode uses Mach-O conventions; plain `arm64` mode uses
-non-Apple symbol naming.
+platform toolchain. Apple mode uses Mach-O conventions; Linux `arm64` mode uses
+ELF sections, symbol metadata, and AAPCS64 conventions.
 
 ---
 
@@ -392,9 +395,9 @@ Apple ARM64 ABI. The main supported areas are:
 | **Allocation** | `alloc4`, `alloc8`, `alloc16`, including dynamic-size stack allocation. |
 | **Calls** | Scalar and typed calls, more than eight arguments, stack arguments, aggregate arguments/results. |
 | **Aggregates** | Nested types, arrays, alignment, data fields, small GPR/FPR passing, HFAs, large values by reference, `sret`. |
-| **Variadics** | Variadic calls and definitions; `vastart` and `vaarg` using Apple's stack-based convention. |
+| **Variadics** | Variadic calls and definitions; `vastart`/`vaarg` using Apple's stack-based `va_list` and the standard AAPCS64 register/stack `va_list`. |
 | **Environment** | QBE `env` parameters and call arguments through `x9`. |
-| **TLS** | `thread data`, `thread $sym`, Mach-O TLS descriptors, and `__tlv_bootstrap`. |
+| **TLS** | `thread data`, `thread $sym`, Mach-O TLS descriptors, and ELF initial-exec TLS. |
 
 The included tests are the authoritative compatibility check for the current
 subset. Features outside the table may parse but are not necessarily lowered
@@ -408,8 +411,10 @@ correctly.
   safety budget.
 - Files beginning with `_` are upstream developer/scratch tests and are not part
   of the harness.
-- Non-Apple ARM64 and all non-ARM64 targets are not continuously tested.
-- `arch/amd64` is currently only a stub.
+- Linux ARM64 is continuously tested for the curated upstream corpus; the
+  semantic, differential, and ABI harnesses remain macOS-first.
+- All non-ARM64 targets are not continuously tested. `arch/amd64` is only a
+  stub.
 
 ---
 
@@ -548,7 +553,8 @@ predecessor lists; it does not construct SSA.
 ## ARM64 and Apple ABI
 
 The `arm64_apple` target implements the Apple ARM64 calling convention used by
-macOS, including the details that matter for C interoperability.
+macOS, and `arm64` implements the Linux ELF/AAPCS64 convention. Both cover the
+scalar, aggregate, variadic, and TLS details needed for C interoperability.
 
 ### Scalars
 
@@ -659,8 +665,8 @@ target's safe register budget into frame slots.
 - Function prologues and epilogues with `x29`/`x30` frame handling.
 - Block labels and comments identifying the original QBE block.
 - ARM64 arithmetic, branches, loads/stores, calls, and aggregate moves.
-- Mach-O/global data and symbol references.
-- TLS sequences in `arm64_apple` mode.
+- Mach-O and ELF global data and symbol references.
+- Mach-O TLS descriptors and ELF initial-exec TLS sequences.
 
 The emitter is deliberately conservative: unsupported opcodes produce an error
 instead of a partially correct instruction sequence.
@@ -749,7 +755,8 @@ go test ./...
 - **Never executes the resulting binary.**
 
 This is the safe default for CI and local development. If no C compiler is
-available, the tests that need `cc` are skipped.
+available, the tests that need `cc` are skipped. CI runs the suite natively on
+both `macos-15` and `ubuntu-24.04-arm`.
 
 ### Runtime tests: opt-in and limited
 
@@ -1039,9 +1046,9 @@ users can replace any stage while keeping the rest of the pipeline intact.
 
 ### Current limitations
 
-- **Apple ARM64 only in practice.** The `arm64_apple` target is the only one
-  validated end-to-end. `-t arm64` emits non-Apple assembly conventions but is
-  not covered by the macOS harness.
+- **Linux ARM64 is newly validated.** macOS remains the primary, most
+  battle-tested target. Linux coverage focuses on the curated QBE corpus;
+  PIE/shared-library edge cases and distro/toolchain combinations are narrower.
 - **No AMD64 backend.** `arch/amd64` is a placeholder.
 - **Conservative alias roots.** GVN is offset- and width-sensitive within a
   root, but does not yet have full points-to analysis. Store forwarding and DSE
@@ -1056,7 +1063,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
 
 ### Possible next steps
 
-- A validated non-Apple ARM64 target with ELF conventions and Linux tests.
+- Broader Linux ARM64 coverage: PIE/shared libraries, more libc/toolchain
+  combinations, and cross-distro CI.
 - Full points-to analysis and cross-block store forwarding/dead-store
   elimination.
 - More aggressive conditional constant propagation and loop optimizations.
@@ -1114,11 +1122,11 @@ go test ./bench -bench . -benchmem -count=3
 |---|---|---|
 | Implementation language | C99 | Go |
 | Input | `.ssa` text | `.ssa` text + Builder API |
-| Output targets | AMD64, ARM64, RISC-V | ARM64 Apple (`arm64_apple`) |
+| Output targets | AMD64, ARM64, RISC-V | ARM64 Apple (`arm64_apple`) and ARM64 Linux/ELF (`arm64`) |
 | Dependencies | libc | Go standard library |
 | Aggregate ABI | Full | AAPCS64 aggregates, HFAs, large values, `sret` |
 | Variadic functions | Full | Calls and definitions (`vastart`/`vaarg`) |
-| TLS / env | Available | `arm64_apple` TLS and QBE `env` |
+| TLS / env | Available | Mach-O and ELF TLS, QBE `env` |
 | Runtime test harness | Upstream suite | Curated, opt-in, resource-limited harness |
 | Primary goal | Production compiler backend | Readable, hackable Go backend |
 
@@ -1139,8 +1147,8 @@ code is also competitive: `vararg2` is 2556 B vs 2596 B.
 
 ### Is QBE-Go production-ready?
 
-Not yet. It is an active prototype with a working Apple ARM64 pipeline and a
-well-defined supported subset. Treat it as a solid foundation for experiments
+Not yet. It is an active prototype with working Apple ARM64 and Linux ARM64
+pipelines and a well-defined supported subset. Treat it as a solid foundation for experiments
 and tooling, not as a replacement for a mature production compiler.
 
 ### Does it require CGO or a C compiler?
@@ -1150,10 +1158,9 @@ assemble/link generated assembly and to run the integration tests.
 
 ### Can I use it on Linux or Windows?
 
-The Go code can be built on other platforms, but the supported and tested
-target is macOS on Apple Silicon. The `-t arm64` mode emits non-Apple ARM64
-assembly conventions; it is not covered by the current harness. Other
-architectures are not implemented.
+Yes for Linux on ARM64: use `-t arm64` to emit ELF/AAPCS64 assembly, and run
+the integration suite on an ARM64 Linux host. Windows and non-ARM64 targets
+are not implemented.
 
 ### Can I use QBE-Go as a library?
 

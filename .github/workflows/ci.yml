@@ -45,6 +45,32 @@ jobs:
           QBE_RUNTIME: "1"
         run: go test -count=1 ./test/... -timeout 400s
 
+  linux-arm64:
+    name: Test (Linux arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.mod
+      - name: Verify arm64 toolchain
+        run: test "$(go env GOARCH)" = "arm64"
+      - name: Verify C toolchain
+        run: cc --version
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Compile and assemble tests
+        run: go test -count=1 ./...
+      - name: Runtime tests
+        env:
+          QBE_RUNTIME: "1"
+          QBE_TARGET: "arm64"
+        run: go test -count=1 ./test/... -timeout 400s
+
   fuzz-smoke:
     name: Fuzz smoke
     runs-on: ubuntu-latest

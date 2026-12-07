@@ -1,7 +1,7 @@
-//go:build darwin && arm64
+//go:build arm64
 
 // Package test runs a curated subset of the upstream QBE test suite against
-// the darwin/arm64_apple backend.
+// the native ARM64 backend: arm64_apple on Darwin and ELF/AAPCS64 on Linux.
 //
 // Safety model:
 //   - go test ./... only compiles and assembles files. No binary is executed.
@@ -23,13 +23,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
-	"github.com/ugurkorkmaz/qbe-go/pipeline"
+	"github.com/ugurkorkmaz/qbe-go/test/harness"
 )
 
 // These are the upstream QBE tests that only use features implemented by
-// the current darwin/arm64_apple backend. They are compiled and assembled,
-// but not executed, by default.
+// the current ARM64 backend. They are compiled and assembled, but not
+// executed, by default.
 //
 // dark.ssa is excluded because upstream QBE skips it on arm64_apple.
 // queen.ssa is kept in the compile-only set because its runtime exceeds the
@@ -165,14 +164,7 @@ func compileFile(t *testing.T, path string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	target := &arm64.ARM64Target{Apple: true}
-	var out bytes.Buffer
-	target.Out = &out
-	if err := pipeline.CompileSSA(src, target); err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-	return out.Bytes()
+	return harness.CompileSSA(t, src)
 }
 
 // limitedCommand runs a command with a context timeout and a combined

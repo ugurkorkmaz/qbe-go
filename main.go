@@ -26,7 +26,7 @@ func main() {
 		defaultTarget = "arm64_apple"
 	}
 	outPath := flag.String("o", "", "Output assembly file")
-	targetName := flag.String("t", defaultTarget, "Target architecture (arm64, arm64_apple)")
+	targetName := flag.String("t", defaultTarget, "Target (arm64 for Linux ELF, arm64_apple for Mach-O)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	debug := flag.Bool("g", false, "Emit source line debug directives")
 	dumpIR := flag.Bool("dump-ir", false, "Dump IR after each pipeline stage to stderr")
