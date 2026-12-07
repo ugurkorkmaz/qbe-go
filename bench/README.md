@@ -6,7 +6,7 @@ Compile-time benchmarks use the same phases as the CLI:
 go test ./bench -bench . -benchmem
 ```
 
-Representative results on an Apple M1 (darwin/arm64), Go 1.27:
+Representative v0.6.0 results on an Apple M1 (darwin/arm64), Go 1.27:
 
 ```text
 BenchmarkParseMandel-8       40625 ns/op   45776 B/op    151 allocs/op
@@ -34,12 +34,13 @@ The optimization pass currently enabled in the CLI pipeline is:
 ```text
 Prepare -> SplitBlockLocalDefs -> Simplify -> SCCP -> LowerBlits
         -> FoldConstantMemory -> SCCP -> GVN -> MemoryOpt -> PromoteAllocs
-        -> DCE -> CopyProp -> PhiElim -> Spill -> ABI0 -> RegAlloc -> Emit
+        -> DCE -> CopyProp -> PhiElim -> Spill -> ABI0 -> RegAlloc
+        -> SimplifyCFG -> Emit
 ```
 
 Constant-size address additions feeding a single load/store are folded into
 the memory instruction by `Simplify`. Small non-overlapping blits become
 loads/stores, constant bytes propagate through local allocations, and
-non-escaping allocations are promoted to SSA. Call-live values stay in
-callee-saved registers when they fit, while the allocator still prefers
-caller-saved registers for values that do not cross calls.
+non-escaping allocations are promoted to SSA. A small call-live callee-saved
+budget keeps hot values in registers, while the rest are spill-costed. Register
+allocation coalescing also allocates its group member lists lazily.
