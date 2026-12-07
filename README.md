@@ -197,6 +197,19 @@ Ladd_0:	// @start
 	ret
 ```
 
+### One-command demo
+
+```sh
+./scripts/demo.sh
+```
+
+This builds the compiler, compiles `examples/hello.ssa`, assembles and links it
+with `cc`, and runs the resulting program:
+
+```text
+Hello from QBE-Go!
+```
+
 ### Run the tests
 
 ```sh
@@ -881,6 +894,16 @@ QBE_RUNTIME=1 go test -count=1 ./test/... -timeout 400s
 go test ./bench -bench . -benchmem
 ```
 
+Compare emitted object `__TEXT` sizes against the C QBE reference:
+
+```sh
+QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-object-size.sh
+```
+
+The script builds the current QBE-Go tree, compiles a stable workload set with
+both backends, assembles each result with `cc -c`, and reports decimal
+`__TEXT,__text` byte sizes. Positive deltas mean QBE-Go is larger.
+
 ---
 
 ## Benchmarks
@@ -969,6 +992,8 @@ optimization, and allocator coalescing uses fewer temporary allocations.
 | `test/regalloc/` | High-register-pressure programs and spill tests. |
 | `test/abi/` | Generated register/stack/mixed-class ABI conformance tests. |
 | `test/frontends/` | Test-only language frontends and their shared harness. |
+| `examples/` | Small demo inputs such as the one-command hello program. |
+| `scripts/` | Demo and C QBE object-size comparison helpers. |
 | `bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |
 

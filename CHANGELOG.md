@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- One-command `scripts/demo.sh` example.
+- `scripts/compare-qbe-object-size.sh` for reproducible C QBE object-size
+  comparisons.
+
 ## [v0.6.0] - 2026-12-07
 
 This release tightens generated code and broadens runtime coverage: CFG

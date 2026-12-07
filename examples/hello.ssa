@@ -1,0 +1,8 @@
+export function w $main() {
+@start
+	%msg =l copy $hello
+	%ignored =w call $puts(l %msg)
+	ret 0
+}
+
+data $hello = { b "Hello from QBE-Go!", b 0 }
