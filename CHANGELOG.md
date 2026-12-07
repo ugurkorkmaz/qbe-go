@@ -17,7 +17,18 @@ All notable changes to this project will be documented in this file.
 - SSA verification runs at preparation, allocation promotion, and before
   lowering; structural verification still runs after every stage.
 - SCCP skips CFG-wide reanalysis when it does not remove an edge or block.
-- Register allocation reuses the liveness produced by ABI lowering.
+- Register allocation reuses the liveness produced by ABI lowering, skips the
+  builder's reserved placeholder temporaries, and stores interference and
+  coalescing data in dense node-indexed arrays.
+- Liveness, predecessor lists, and use lists reuse their backing storage across
+  rebuilds instead of reallocating every pass.
+- GVN uses comparable struct keys instead of formatted strings, and memory
+  alias definitions use a dense slice instead of a hash map.
+- ABI lowering rewrites blocks in place, spill rewriting is skipped when no
+  value spills, and parser-created functions reserve enough temp capacity to
+  avoid repeated slice growth.
+- The lexer takes an ASCII fast path for whitespace, identifiers, numbers, and
+  strings instead of decoding UTF-8 for every character.
 
 ## [v0.6.0] - 2026-12-07
 

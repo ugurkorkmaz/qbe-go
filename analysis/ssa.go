@@ -41,7 +41,10 @@ func SSA(f *ir.Function) {
 // use?" without scanning the whole function again.
 func FillUse(f *ir.Function) {
 	for i := range f.Temps {
-		f.Temps[i].Uses = nil
+		// Reuse the backing array across passes that rebuild use lists.
+		// Clearing keeps stale instruction pointers from being retained.
+		clear(f.Temps[i].Uses)
+		f.Temps[i].Uses = f.Temps[i].Uses[:0]
 		f.Temps[i].Def = nil
 		f.Temps[i].NUse = 0
 		f.Temps[i].NDef = 0

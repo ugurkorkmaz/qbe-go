@@ -58,15 +58,17 @@ func CopyProp(f *ir.Function) {
 	// Count definitions. Normal SSA temporaries have exactly one. A phi
 	// destination after PhiElim can have one copy per predecessor; those
 	// values must not enter the global map.
-	defs := make([]int, f.NTmp)
+	// Two definitions are enough to disqualify a temporary; saturating byte
+	// counters keep this small.
+	defs := make([]uint8, f.NTmp)
 	for _, b := range f.Blocks {
 		for i := range b.Ins {
-			if b.Ins[i].To.IsTmp() {
+			if b.Ins[i].To.IsTmp() && defs[b.Ins[i].To.Val] < 2 {
 				defs[b.Ins[i].To.Val]++
 			}
 		}
 		for _, p := range b.Phis {
-			if p.To.IsTmp() {
+			if p.To.IsTmp() && defs[p.To.Val] < 2 {
 				defs[p.To.Val]++
 			}
 		}
@@ -126,7 +128,7 @@ func CopyProp(f *ir.Function) {
 
 	// Apply replacements.
 	for _, b := range f.Blocks {
-		var newIns []ir.Instruction
+		newIns := make([]ir.Instruction, 0, len(b.Ins))
 		for i := range b.Ins {
 			ins := &b.Ins[i]
 			for n := 0; n < len(ins.Arg); n++ {
@@ -147,7 +149,7 @@ func CopyProp(f *ir.Function) {
 		}
 		b.Ins = newIns
 
-		var newPhis []*ir.Phi
+		newPhis := make([]*ir.Phi, 0, len(b.Phis))
 		for _, p := range b.Phis {
 			if findRoot(p.To, cpy) != p.To {
 				continue // redundant phi
@@ -177,7 +179,7 @@ func CopyProp(f *ir.Function) {
 // temporary must have a single definition: replacing a use of a copy with a
 // repeatedly redefined temporary would observe a newer value. Constants and
 // other non-temporary references are always safe.
-func propagatable(r ir.Ref, defs []int) bool {
+func propagatable(r ir.Ref, defs []uint8) bool {
 	return !r.IsTmp() || defs[r.Val] == 1
 }
 

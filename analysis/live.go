@@ -16,12 +16,12 @@ import (
 // contains temporaries defined by the block. Phi nodes are handled on the
 // edge: only the argument belonging to the predecessor edge is live.
 func Liveness(f *ir.Function) {
-	// 1. Initialize bitsets
+	// 1. Initialize bitsets, reusing prior storage when the size still fits.
 	for _, b := range f.Blocks {
-		b.In = util.NewBitSet(f.NTmp)
-		b.Out = util.NewBitSet(f.NTmp)
-		b.Gen = util.NewBitSet(f.NTmp)
-		b.Kill = util.NewBitSet(f.NTmp)
+		b.In = resetSet(b.In, f.NTmp)
+		b.Out = resetSet(b.Out, f.NTmp)
+		b.Gen = resetSet(b.Gen, f.NTmp)
+		b.Kill = resetSet(b.Kill, f.NTmp)
 
 		for _, ins := range b.Ins {
 			for _, arg := range ins.Arg {
@@ -39,14 +39,17 @@ func Liveness(f *ir.Function) {
 		}
 	}
 
-	// 2. Iteratively solve dataflow equations
+	// 2. Iteratively solve dataflow equations. Scratch sets avoid allocating
+	// two bitsets per block and iteration.
+	newOut := util.NewBitSet(f.NTmp)
+	newIn := util.NewBitSet(f.NTmp)
 	changed := true
 	for changed {
 		changed = false
 		for i := len(f.Blocks) - 1; i >= 0; i-- {
 			b := f.Blocks[i]
 
-			newOut := util.NewBitSet(f.NTmp)
+			newOut.Reset()
 			if b.S1 != nil {
 				liveOn(newOut, b, b.S1)
 			}
@@ -58,7 +61,7 @@ func Liveness(f *ir.Function) {
 				changed = true
 			}
 
-			newIn := util.NewBitSet(f.NTmp)
+			newIn.Reset()
 			newIn.Copy(b.Out)
 			newIn.Diff(b.Kill)
 			newIn.Union(b.Gen)
@@ -68,6 +71,16 @@ func Liveness(f *ir.Function) {
 			}
 		}
 	}
+}
+
+// resetSet reuses an existing bitset's storage when it already has the right
+// size, clearing it for a fresh liveness pass.
+func resetSet(b util.BitSet, size uint32) util.BitSet {
+	if b.Size == size {
+		b.Reset()
+		return b
+	}
+	return util.NewBitSet(size)
 }
 
 // liveOn adds the values live on the specific edge b -> s. A phi's

@@ -50,15 +50,18 @@ var (
 type graphAllocator struct {
 	f         *ir.Function
 	n         uint32
-	adj       []util.BitSet // temp-temp interference
+	adj       []util.BitSet // temp-temp interference, indexed by dense node
 	forbidden []uint64      // physical registers live at the same time
 	global    []bool        // value survives a call or TLS lookup
 	prefer    []int         // preferred physical color, usually a copy peer
+	present   []bool        // temp appears in the IR, not a reserved placeholder
+	nodeOf    []int32       // temp ID -> dense graph node, or -1
+	nodeTmp   []uint32      // dense graph node -> temp ID
 }
 
-// graphGroup is one coalesced coloring node.
+// graphGroup is one coalesced coloring node. Membership is tracked separately
+// as tempGroup, so the node itself only carries coloring attributes.
 type graphGroup struct {
-	temps     []uint32
 	cls       ir.Class
 	forbidden uint64
 	global    bool
@@ -91,12 +94,14 @@ func (ra *RegAllocator) allocateGraph() bool {
 		forbidden: make([]uint64, ra.F.NTmp),
 		global:    make([]bool, ra.F.NTmp),
 		prefer:    make([]int, ra.F.NTmp),
+		present:   make([]bool, ra.F.NTmp),
 	}
 	for i := range ga.prefer {
 		ga.prefer[i] = -1
 	}
 
 	ga.computePhysicalLiveness()
+	ga.markPresent()
 	ga.buildInterference()
 	pairs := ga.noteCopies()
 
@@ -294,13 +299,45 @@ func (ga *graphAllocator) notePhysicalConflict(live *util.BitSet, physLive uint6
 	}
 }
 
+// markPresent assigns dense graph-node numbers to temporaries that actually
+// occur in the IR. The builder reserves the first 64 temp IDs, and later
+// passes leave gaps, so allocating interference rows for every ID is wasteful.
+func (ga *graphAllocator) markPresent() {
+	mark := func(r ir.Ref) {
+		if r.IsTmp() && r.Val < ga.n {
+			ga.present[r.Val] = true
+		}
+	}
+	for _, b := range ga.f.Blocks {
+		mark(b.Jmp.Arg)
+		for i := range b.Ins {
+			mark(b.Ins[i].To)
+			for _, arg := range b.Ins[i].Arg {
+				mark(arg)
+			}
+		}
+	}
+	ga.nodeOf = make([]int32, ga.n)
+	for i := range ga.nodeOf {
+		ga.nodeOf[i] = -1
+	}
+	ga.nodeTmp = make([]uint32, 0, ga.n)
+	for t := uint32(0); t < ga.n; t++ {
+		if ga.present[t] {
+			ga.nodeOf[t] = int32(len(ga.nodeTmp))
+			ga.nodeTmp = append(ga.nodeTmp, t)
+		}
+	}
+}
+
 // buildInterference builds the temp interference graph. A result conflicts
 // with the values live after its definition; block entry and exit cliques
 // cover values that are live together without an internal definition.
 func (ga *graphAllocator) buildInterference() {
-	ga.adj = make([]util.BitSet, ga.n)
+	n := uint32(len(ga.nodeTmp))
+	ga.adj = make([]util.BitSet, n)
 	for i := range ga.adj {
-		ga.adj[i] = util.NewBitSet(ga.n)
+		ga.adj[i] = util.NewBitSet(n)
 	}
 
 	for _, b := range ga.f.Blocks {
@@ -333,11 +370,12 @@ func (ga *graphAllocator) buildInterference() {
 }
 
 func (ga *graphAllocator) addEdge(a, b uint32) {
-	if a == b {
+	na, nb := ga.nodeOf[a], ga.nodeOf[b]
+	if na < 0 || nb < 0 || na == nb {
 		return
 	}
-	ga.adj[a].Set(b)
-	ga.adj[b].Set(a)
+	ga.adj[na].Set(uint32(nb))
+	ga.adj[nb].Set(uint32(na))
 }
 
 func (ga *graphAllocator) addClique(live *util.BitSet) {
@@ -399,135 +437,155 @@ func (ga *graphAllocator) setPrefer(t uint32, reg int) {
 // colorAndRewrite builds coalescing groups, colors them, and only then mutates
 // the IR. A failed attempt is side-effect free.
 func (ga *graphAllocator) colorAndRewrite(pairs [][2]uint32, coalesce bool) bool {
-	groups, tempGroup, groupAdj := ga.buildGroups(pairs, coalesce)
+	groups, tempGroup, groupAdj, adjWords := ga.buildGroups(pairs, coalesce)
 	if len(groups) == 0 {
 		return true
 	}
-	colors, ok := ga.colorGroups(groups, groupAdj)
+	colors, ok := ga.colorGroups(groups, groupAdj, adjWords)
 	if !ok {
 		return false
 	}
 
 	tempColor := make([]int, ga.n)
 	for t := uint32(0); t < ga.n; t++ {
-		tempColor[t] = colors[tempGroup[t]]
+		if ga.present[t] {
+			tempColor[t] = colors[tempGroup[t]]
+		}
 	}
 	ga.rewrite(tempColor)
 	ga.recordCalleeSaved()
 	return true
 }
 
-func (ga *graphAllocator) buildGroups(pairs [][2]uint32, coalesce bool) ([]graphGroup, []int, []util.BitSet) {
-	uf := make([]uint32, ga.n)
-	members := make([][]uint32, ga.n)
-	for i := uint32(0); i < ga.n; i++ {
+func (ga *graphAllocator) buildGroups(pairs [][2]uint32, coalesce bool) ([]graphGroup, []int, []uint64, int) {
+	n := uint32(len(ga.nodeTmp))
+	uf := make([]uint32, n)
+	next := make([]uint32, n)
+	tail := make([]uint32, n)
+	size := make([]uint32, n)
+	for i := uint32(0); i < n; i++ {
 		uf[i] = i
+		next[i] = i
+		tail[i] = i
+		size[i] = 1
 	}
-	var find func(uint32) uint32
-	find = func(x uint32) uint32 {
-		if uf[x] != x {
-			uf[x] = find(uf[x])
+	find := func(x uint32) uint32 {
+		for uf[x] != x {
+			uf[x] = uf[uf[x]]
+			x = uf[x]
 		}
-		return uf[x]
+		return x
 	}
 
-	if coalesce {
+	if coalesce && len(pairs) > 0 {
+		// mark holds one group's members while checking interference against
+		// the other group. A stamp avoids clearing the scratch array.
+		mark := make([]uint32, n)
+		var stamp uint32
 		for _, pair := range pairs {
-			ra, rb := find(pair[0]), find(pair[1])
-			if ra == rb {
+			na, nb := ga.nodeOf[pair[0]], ga.nodeOf[pair[1]]
+			if na < 0 || nb < 0 {
 				continue
 			}
-			if ga.f.Temps[ra].Cls != ga.f.Temps[rb].Cls {
-				continue
-			}
-			ma, mb := members[ra], members[rb]
-			if ma == nil {
-				ma = []uint32{ra}
-			}
-			if mb == nil {
-				mb = []uint32{rb}
-			}
-			if ga.groupsInterfere(ma, mb) {
+			ra, rb := find(uint32(na)), find(uint32(nb))
+			if ra == rb || ga.f.Temps[ga.nodeTmp[ra]].Cls != ga.f.Temps[ga.nodeTmp[rb]].Cls {
 				continue
 			}
 
-			// Keep union-find balanced so subsequent interference checks
-			// scan the smaller side.
-			if len(ma) < len(mb) {
-				ra, rb = rb, ra
-				ma, mb = mb, ma
+			// Attach the smaller group to the larger one, keeping ra as the
+			// root on ties, and check the smaller group against the larger.
+			small, large := rb, ra
+			if size[ra] < size[rb] {
+				small, large = ra, rb
 			}
-			uf[rb] = ra
-			members[ra] = append(ma, mb...)
-			members[rb] = nil
+			stamp++
+			for u := large; ; u = next[u] {
+				mark[u] = stamp
+				if u == tail[large] {
+					break
+				}
+			}
+			conflict := false
+			for u := small; ; u = next[u] {
+				eachBit(ga.adj[u], func(other uint32) {
+					if mark[other] == stamp {
+						conflict = true
+					}
+				})
+				if u == tail[small] {
+					break
+				}
+			}
+			if conflict {
+				continue
+			}
+
+			uf[small] = large
+			next[tail[large]] = small
+			tail[large] = tail[small]
+			size[large] += size[small]
 		}
 	}
 
-	groupIndex := make(map[uint32]int)
+	groupCount := 0
+	for u := uint32(0); u < n; u++ {
+		if find(u) == u {
+			groupCount++
+		}
+	}
+	// Group indexes follow the lowest temporary in each group, matching the
+	// old map-based construction order.
+	groups := make([]graphGroup, 0, groupCount)
+	for i := range size {
+		size[i] = ^uint32(0)
+	}
 	tempGroup := make([]int, ga.n)
-	var groups []graphGroup
+	for i := range tempGroup {
+		tempGroup[i] = -1
+	}
 	for t := uint32(0); t < ga.n; t++ {
-		root := find(t)
-		idx, ok := groupIndex[root]
-		if !ok {
-			idx = len(groups)
-			groupIndex[root] = idx
-			groups = append(groups, graphGroup{
-				cls:    ga.f.Temps[t].Cls,
-				prefer: -1,
-			})
+		if !ga.present[t] {
+			continue
 		}
-		groups[idx].temps = append(groups[idx].temps, t)
-		groups[idx].forbidden |= ga.forbidden[t]
-		groups[idx].global = groups[idx].global || ga.global[t]
-		if groups[idx].prefer == -1 && ga.prefer[t] >= 0 {
-			groups[idx].prefer = ga.prefer[t]
+		root := find(uint32(ga.nodeOf[t]))
+		if size[root] == ^uint32(0) {
+			size[root] = uint32(len(groups))
+			groups = append(groups, graphGroup{cls: ga.f.Temps[t].Cls, prefer: -1})
 		}
+		idx := int(size[root])
 		tempGroup[t] = idx
-	}
-
-	groupAdj := make([]util.BitSet, len(groups))
-	for i := range groupAdj {
-		groupAdj[i] = util.NewBitSet(uint32(len(groups)))
-	}
-	for t := uint32(0); t < ga.n; t++ {
-		src := tempGroup[t]
-		eachBit(ga.adj[t], func(other uint32) {
-			dst := tempGroup[other]
-			if src != dst {
-				groupAdj[src].Set(uint32(dst))
-				groupAdj[dst].Set(uint32(src))
-			}
-		})
-	}
-	return groups, tempGroup, groupAdj
-}
-
-func (ga *graphAllocator) groupsInterfere(a, b []uint32) bool {
-	if len(a) > len(b) {
-		a, b = b, a
-	}
-	inB := make(map[uint32]bool, len(b))
-	for _, t := range b {
-		inB[t] = true
-	}
-	for _, t := range a {
-		conflict := false
-		eachBit(ga.adj[t], func(other uint32) {
-			if inB[other] {
-				conflict = true
-			}
-		})
-		if conflict {
-			return true
+		g := &groups[idx]
+		g.forbidden |= ga.forbidden[t]
+		g.global = g.global || ga.global[t]
+		if g.prefer == -1 && ga.prefer[t] >= 0 {
+			g.prefer = ga.prefer[t]
 		}
 	}
-	return false
+
+	// Store group adjacency in one flat word matrix to avoid a heap object
+	// per group. colorGroups only needs the rows for saturation updates.
+	adjWords := (len(groups) + 63) / 64
+	groupAdj := make([]uint64, len(groups)*adjWords)
+	for t := uint32(0); t < ga.n; t++ {
+		if !ga.present[t] {
+			continue
+		}
+		src := tempGroup[t]
+		eachBit(ga.adj[ga.nodeOf[t]], func(other uint32) {
+			dst := tempGroup[ga.nodeTmp[other]]
+			if src != dst {
+				groupAdj[src*adjWords+dst/64] |= uint64(1) << (dst % 64)
+				groupAdj[dst*adjWords+src/64] |= uint64(1) << (src % 64)
+			}
+		})
+	}
+	return groups, tempGroup, groupAdj, adjWords
 }
 
-func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []util.BitSet) ([]int, bool) {
+func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, adjWords int) ([]int, bool) {
 	ng := len(groups)
 	masks := make([]uint64, ng)
+	degrees := make([]int, ng)
 	for i := range groups {
 		mask := gprAllowedMask
 		if groups[i].cls.IsFloat() {
@@ -545,15 +603,11 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []util.BitSe
 			return nil, false
 		}
 		masks[i] = mask
-	}
-
-	// Convert the group interference bitsets to adjacency lists for fast
-	// saturation updates.
-	neighbors := make([][]int, ng)
-	for i := range groups {
-		eachBit(groupAdj[i], func(j uint32) {
-			neighbors[i] = append(neighbors[i], int(j))
-		})
+		degree := 0
+		for _, word := range groupAdj[i*adjWords : (i+1)*adjWords] {
+			degree += bits.OnesCount64(word)
+		}
+		degrees[i] = degree
 	}
 
 	colors := make([]int, ng)
@@ -578,7 +632,7 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []util.BitSe
 			}
 			sat := bits.OnesCount64(used[i])
 			availCount := bits.OnesCount64(avail)
-			degree := len(neighbors[i])
+			degree := degrees[i]
 			if best == -1 ||
 				sat > bestSat ||
 				(sat == bestSat && availCount < bestAvail) ||
@@ -614,9 +668,17 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []util.BitSe
 			return nil, false
 		}
 
+		bit := regBit(chosen)
 		colors[best] = chosen
-		for _, nb := range neighbors[best] {
-			used[nb] |= regBit(chosen)
+		for wi, word := range groupAdj[best*adjWords : (best+1)*adjWords] {
+			for word != 0 {
+				b := bits.TrailingZeros64(word)
+				nb := wi*64 + b
+				if nb < ng {
+					used[nb] |= bit
+				}
+				word &^= uint64(1) << uint(b)
+			}
 		}
 		remaining--
 	}

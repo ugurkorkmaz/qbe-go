@@ -77,6 +77,18 @@ func Spill(f *ir.Function, target arch.Target) {
 
 	assignSpillSlots(f)
 
+	spilled := false
+	for i := range f.Temps {
+		if f.Temps[i].Slot != -1 {
+			spilled = true
+			break
+		}
+	}
+	if !spilled {
+		lowerAllocs(f)
+		return
+	}
+
 	for i := range f.Temps {
 		if f.Temps[i].Slot == -1 {
 			continue
@@ -306,7 +318,7 @@ func spillLowCost(f *ir.Function, temps []uint32, limit int) {
 // redefinition, so consecutive uses do not repeatedly read the same slot.
 func rewriteSpills(f *ir.Function) {
 	for _, b := range f.Blocks {
-		var newIns []ir.Instruction
+		newIns := make([]ir.Instruction, 0, len(b.Ins))
 		cache := make(map[uint32]ir.Ref)
 
 		reload := func(t uint32) ir.Ref {
@@ -340,7 +352,7 @@ func rewriteSpills(f *ir.Function) {
 			// Calls and TLS lookup may clobber every cached caller-saved
 			// value. The call result is cached after this barrier.
 			if ins.Op == ir.Ocall || ins.Op == ir.Otlsaddr {
-				cache = make(map[uint32]ir.Ref)
+				clear(cache)
 			}
 
 			if ins.To.IsTmp() && f.Temps[ins.To.Val].Slot != -1 {

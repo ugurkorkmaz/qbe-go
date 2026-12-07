@@ -914,10 +914,10 @@ below are from an Apple M1 development machine running Go 1.27.4.
 
 | Benchmark | Time | Memory | Allocations |
 |---|---:|---:|---:|
-| `BenchmarkParseMandel` | ≈ 40.1 µs/op | 45.8 KB/op | 151 allocs/op |
-| `BenchmarkCompileMandel` | ≈ 168 µs/op | 219 KB/op | 2,100 allocs/op |
-| `BenchmarkCompileSpill1` | ≈ 151 µs/op | 202 KB/op | 1,787 allocs/op |
-| `BenchmarkCompileGVNLoop` | ≈ 45.4 µs/op | 83.9 KB/op | 671 allocs/op |
+| `BenchmarkParseMandel` | ≈ 21.3 µs/op | 32.2 KB/op | 149 allocs/op |
+| `BenchmarkCompileMandel` | ≈ 100 µs/op | 100 KB/op | 1,001 allocs/op |
+| `BenchmarkCompileSpill1` | ≈ 105 µs/op | 97.5 KB/op | 924 allocs/op |
+| `BenchmarkCompileGVNLoop` | ≈ 24.0 µs/op | 34.2 KB/op | 281 allocs/op |
 
 The benchmark workloads cover:
 
@@ -965,9 +965,10 @@ The backend currently favors compact, predictable code:
   branches use inverted conditions where appropriate.
 
 Compile time remains lightweight: `BenchmarkCompileMandel` is approximately
-168 µs/op on the M1 development machine, including verification and
-optimization. The verifier now combines structural and SSA checks, and only
-recomputes CFG-wide analyses when a pass actually changes the CFG.
+100 µs/op on the M1 development machine, including verification and
+optimization. The verifier combines structural and SSA checks, analyses reuse
+their storage across rebuilds, and register allocation only builds a graph for
+temporaries that actually occur in the IR.
 
 ---
 

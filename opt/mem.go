@@ -8,27 +8,35 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
+// memDef is the part of an instruction that address canonicalization needs.
+// Only the first two operands are ever inspected; keeping them here avoids
+// copying whole instructions into a hash map.
+type memDef struct {
+	op         ir.Opcode
+	arg0, arg1 ir.Ref
+}
+
 // memoryAlias canonicalizes simple address expressions. It is deliberately
 // conservative: any address whose base cannot be traced to an allocation,
 // symbol, frame location, or argument is reported as unknown. An unknown
 // store invalidates every remembered load.
 type memoryAlias struct {
 	f           *ir.Function
-	defs        map[uint32]ir.Instruction
-	localAllocs map[uint32]bool
+	defs        []memDef
+	localAllocs []bool
 }
 
 func newMemoryAlias(f *ir.Function) *memoryAlias {
-	defs := make(map[uint32]ir.Instruction, f.NTmp)
+	defs := make([]memDef, f.NTmp)
 	hasAlloc := false
 	for _, b := range f.Blocks {
 		for i := range b.Ins {
-			ins := b.Ins[i]
+			ins := &b.Ins[i]
 			if ins.Op == ir.Onop {
 				continue
 			}
-			if ins.To.IsTmp() {
-				defs[ins.To.Val] = ins
+			if ins.To.IsTmp() && ins.To.Val < f.NTmp {
+				defs[ins.To.Val] = memDef{op: ins.Op, arg0: ins.Arg[0], arg1: ins.Arg[1]}
 			}
 			switch ins.Op {
 			case ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
@@ -40,7 +48,7 @@ func newMemoryAlias(f *ir.Function) *memoryAlias {
 	a := &memoryAlias{
 		f:           f,
 		defs:        defs,
-		localAllocs: make(map[uint32]bool),
+		localAllocs: make([]bool, f.NTmp),
 	}
 	if !hasAlloc {
 		return a
@@ -143,32 +151,32 @@ func (a *memoryAlias) locateDepth(r ir.Ref, depth int) (string, int64, bool) {
 	case ir.RCon, ir.RInt:
 		return fmt.Sprintf("abs:%d:%d", r.Kind, r.Val), 0, true
 	case ir.RTmp:
-		def, ok := a.defs[r.Val]
-		if !ok {
+		if r.Val >= uint32(len(a.defs)) || a.defs[r.Val].op == ir.Oxxx {
 			return "", 0, false
 		}
-		switch def.Op {
+		def := &a.defs[r.Val]
+		switch def.op {
 		case ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
 			return fmt.Sprintf("alloc:%d", r.Val), 0, true
 		case ir.Ocopy:
-			return a.locateDepth(def.Arg[0], depth+1)
+			return a.locateDepth(def.arg0, depth+1)
 		case ir.Oadd:
-			if off, ok := a.constInt(def.Arg[1]); ok {
-				base, baseOff, ok := a.locateDepth(def.Arg[0], depth+1)
+			if off, ok := a.constInt(def.arg1); ok {
+				base, baseOff, ok := a.locateDepth(def.arg0, depth+1)
 				return base, baseOff + off, ok
 			}
-			if off, ok := a.constInt(def.Arg[0]); ok {
-				base, baseOff, ok := a.locateDepth(def.Arg[1], depth+1)
+			if off, ok := a.constInt(def.arg0); ok {
+				base, baseOff, ok := a.locateDepth(def.arg1, depth+1)
 				return base, baseOff + off, ok
 			}
 		case ir.Osub:
-			if off, ok := a.constInt(def.Arg[1]); ok {
-				base, baseOff, ok := a.locateDepth(def.Arg[0], depth+1)
+			if off, ok := a.constInt(def.arg1); ok {
+				base, baseOff, ok := a.locateDepth(def.arg0, depth+1)
 				return base, baseOff - off, ok
 			}
 		case ir.Otlsaddr:
-			if def.Arg[0].Kind == ir.RSym {
-				return fmt.Sprintf("tls:%d", def.Arg[0].Val), 0, true
+			if def.arg0.Kind == ir.RSym {
+				return fmt.Sprintf("tls:%d", def.arg0.Val), 0, true
 			}
 		case ir.Opar, ir.Oparc, ir.Opare:
 			return fmt.Sprintf("param:%d", r.Val), 0, true
@@ -366,7 +374,7 @@ func (a *memoryAlias) isLocalRoot(root string) bool {
 		return true
 	case "alloc":
 		id, ok := allocRootID(root)
-		return ok && a.localAllocs[id]
+		return ok && int(id) < len(a.localAllocs) && a.localAllocs[id]
 	default:
 		return false
 	}
