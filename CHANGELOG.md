@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 - One-command `scripts/demo.sh` example.
 - `scripts/compare-qbe-object-size.sh` for reproducible C QBE object-size
   comparisons.
+- `scripts/compare-qbe-compile-time.sh` for reproducible compile-time
+  comparisons against the C QBE reference.
 
 ### Changed
 
