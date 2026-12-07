@@ -14,6 +14,9 @@ All notable changes to this project will be documented in this file.
 - Linux ARM64 ELF target (`-t arm64`): AAPCS64 variadic functions, initial-exec
   TLS, `.type`/`.size` metadata, and non-executable stack notes.
 - Native `ubuntu-24.04-arm` CI job for compile, assemble, and runtime tests.
+- The semantic, differential, ABI, regalloc, and frontend integration suites
+  now run on Linux ARM64 as well as macOS.
+- Pipeline fuzzing exercises both Mach-O and ELF emission targets.
 
 ### Changed
 

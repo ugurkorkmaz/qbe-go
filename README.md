@@ -19,8 +19,8 @@ allocator and is validated by the same compile/assemble/runtime suite.
 > **Project status:** active prototype, latest release **v0.6.0**. The ARM64
 > pipeline passes the included upstream QBE corpus on both macOS arm64 and
 > Linux arm64: **58 compile/assemble tests** and **57 opt-in runtime tests**,
-> plus semantic, differential, ABI, regalloc, frontend, and fuzz suites on the
-> primary macOS target. Representative object sizes now track C QBE closely.
+> plus semantic, differential, ABI, regalloc, and frontend suites on both
+> targets. Representative object sizes now track C QBE closely.
 > Non-ARM64 targets are not implemented.
 
 ---
@@ -411,8 +411,9 @@ correctly.
   safety budget.
 - Files beginning with `_` are upstream developer/scratch tests and are not part
   of the harness.
-- Linux ARM64 is continuously tested for the curated upstream corpus; the
-  semantic, differential, and ABI harnesses remain macOS-first.
+- Linux ARM64 now runs the upstream corpus and the semantic, differential,
+  ABI, regalloc, and frontend integration suites. macOS remains the primary,
+  most battle-tested target.
 - All non-ARM64 targets are not continuously tested. `arch/amd64` is only a
   stub.
 
@@ -756,7 +757,8 @@ go test ./...
 
 This is the safe default for CI and local development. If no C compiler is
 available, the tests that need `cc` are skipped. CI runs the suite natively on
-both `macos-15` and `ubuntu-24.04-arm`.
+both `macos-15` and `ubuntu-24.04-arm`; the semantic, differential, ABI,
+regalloc, and frontend packages also run on both ARM64 hosts.
 
 ### Runtime tests: opt-in and limited
 

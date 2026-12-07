@@ -88,7 +88,11 @@ export function w $main() {
 	}
 
 	f.Fuzz(func(t *testing.T, input []byte) {
-		target := &arm64.ARM64Target{Apple: true, Out: io.Discard}
-		_ = pipeline.CompileSSA(input, target)
+		// Fuzz both emitter conventions. Both modes only generate assembly
+		// here, so this works on any host architecture.
+		for _, apple := range []bool{true, false} {
+			target := &arm64.ARM64Target{Apple: apple, Out: io.Discard}
+			_ = pipeline.CompileSSA(input, target)
+		}
 	})
 }
