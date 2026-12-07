@@ -904,6 +904,16 @@ The script builds the current QBE-Go tree, compiles a stable workload set with
 both backends, assembles each result with `cc -c`, and reports decimal
 `__TEXT,__text` byte sizes. Positive deltas mean QBE-Go is larger.
 
+Compare compile time against the same reference:
+
+```sh
+QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-compile-time.sh
+```
+
+The script reports median total process wall time and, where the signal is
+above timing noise, compile work after subtracting the empty-function startup
+floor. It also includes the large BF-generated SSA fixtures in `test/`.
+
 ---
 
 ## Benchmarks
