@@ -10,4 +10,8 @@
 //	target.Simplify(f)   // target peepholes such as madd/msub
 //	target.ABI0(f)       // assign registers and stack locations
 //	target.Emit(f, globals)
+//
+// Generic AAPCS64 classification lives in abi_class.go. Platform-specific
+// variadic and object-format code lives in abi_vararg_apple.go,
+// abi_vararg_elf.go, emit_macho.go, and emit_elf.go.
 package arm64

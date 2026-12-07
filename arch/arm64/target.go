@@ -1,0 +1,60 @@
+package arm64
+
+import (
+	"io"
+	"os"
+
+	"github.com/ugurkorkmaz/qbe-go/ir"
+)
+
+// ARM64Target is the concrete backend state.
+//
+// Apple selects Mach-O emission and Apple's variadic conventions. The zero
+// value emits Linux ELF/AAPCS64 assembly.
+type ARM64Target struct {
+	Apple            bool
+	Debug            bool     // emit source line directives
+	SourceFile       string   // source path used by debug line directives
+	CurrentGlobals   []string // globals list used to resolve RSym references
+	Out              io.Writer
+	PendingCmp       *ir.Instruction // comparison delayed for branch fusion
+	blitSeq          uint32          // unique labels for inline blit loops
+	fileEmitted      bool            // .file directive has been written
+	stackNoteEmitted bool            // ELF .note.GNU-stack has been written
+	varargSaveDist   int             // distance to AAPCS64 register save area
+	varargGP         int             // GP registers consumed by named parameters
+	varargFP         int             // FP registers consumed by named parameters
+	err              error           // first unsupported-opcode/data error
+}
+
+// w returns the configured output or stdout.
+func (t *ARM64Target) w() io.Writer {
+	if t.Out != nil {
+		return t.Out
+	}
+	return os.Stdout
+}
+
+// Name returns the CLI target name.
+func (t *ARM64Target) Name() string {
+	if t.Apple {
+		return "arm64_apple"
+	}
+	return "arm64"
+}
+
+// symPrefix returns the global symbol prefix: Mach-O adds an underscore.
+func (t *ARM64Target) symPrefix() string {
+	if t.Apple {
+		return "_"
+	}
+	return ""
+}
+
+// labelPrefix returns the local-label prefix used by each object format.
+func (t *ARM64Target) labelPrefix() string {
+	if t.Apple {
+		return "L"
+	}
+	return ".L"
+}
