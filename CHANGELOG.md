@@ -2,7 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.7.1] - 2026-12-08
+
+This patch improves generated ARM64 code: small add/sub immediates fold into
+single instructions, and constants use `movn` when it is shorter than
+`movz`/`movk`. This reduces object sizes and brings runtime parity closer to
+C QBE.
 
 ### Changed
 
