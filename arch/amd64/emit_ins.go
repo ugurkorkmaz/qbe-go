@@ -41,6 +41,8 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 		t.emitFpToInt(ins, f)
 	case ir.Oswtof, ir.Ouwtof, ir.Osltof, ir.Oultof:
 		t.emitIntToFp(ins, f)
+	case ir.Oaddr:
+		t.emitAddr(ins, f)
 	case ir.Ocall:
 		target := t.formatRef(ins.Arg[0], ir.Kl, f)
 		if ins.Arg[0].Kind == ir.RReg {
@@ -73,6 +75,23 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 	default:
 		t.fail("amd64: unsupported instruction %s", ins.Op)
 	}
+}
+
+func (t *AMD64Target) emitAddr(ins ir.Instruction, f *ir.Function) {
+	base := t.formatRef(ins.Arg[0], ir.Kl, f)
+	index := t.formatRef(ins.Arg[1], ir.Kl, f)
+	scale := int(t.immValue(ins.Arg[2], f))
+	if !strings.HasPrefix(base, "%") || !strings.HasPrefix(index, "%") ||
+		(scale != 1 && scale != 2 && scale != 4 && scale != 8) {
+		t.fail("amd64: invalid folded address")
+		return
+	}
+	dst := t.reg(ins.To, ir.Kl, f)
+	if ins.Off != 0 {
+		fmt.Fprintf(t.w(), "\tleaq %d(%s,%s,%d), %s\n", ins.Off, base, index, scale, dst)
+		return
+	}
+	fmt.Fprintf(t.w(), "\tleaq (%s,%s,%d), %s\n", base, index, scale, dst)
 }
 
 func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {

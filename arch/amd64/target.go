@@ -56,8 +56,8 @@ func (t *AMD64Target) w() io.Writer {
 	return os.Stdout
 }
 
-// Simplify is currently a no-op for the AMD64 spike.
-func (t *AMD64Target) Simplify(f *ir.Function) {}
+// Simplify applies AMD64 address-folding peepholes.
+func (t *AMD64Target) Simplify(f *ir.Function) { t.foldAddresses(f) }
 
 func (t *AMD64Target) fail(format string, args ...any) {
 	if t.err == nil {
