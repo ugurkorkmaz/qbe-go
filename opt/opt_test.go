@@ -284,6 +284,20 @@ func TestSCCPFoldsConstantChain(t *testing.T) {
 	}
 }
 
+// TestSCCPTerminatesOnNonSSASelfUse checks that a temp redefined in terms of
+// itself cannot make the lattice oscillate forever.
+func TestSCCPTerminatesOnNonSSASelfUse(t *testing.T) {
+	b := builder.NewBuilder("sccp_non_ssa")
+	b.Block("start")
+	x := b.Tmp("x", ir.Kw)
+	b.Ins(ir.Ocopy, ir.Kw, x, b.Con(0), ir.Undef, ir.Undef)
+	b.Ins(ir.Oadd, ir.Kw, x, x, b.Con(1), ir.Undef)
+	b.Ret(ir.Kw, x)
+
+	f := b.Build()
+	opt.SCCP(f)
+}
+
 // TestSimplifyCFGBypassesEmptyJump checks removal of empty jump scaffolding.
 func TestSimplifyCFGBypassesEmptyJump(t *testing.T) {
 	b := builder.NewBuilder("cfg_simplify")

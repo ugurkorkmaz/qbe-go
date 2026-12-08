@@ -106,7 +106,17 @@ func SCCP(f *ir.Function) {
 	transform(f, states)
 }
 
-// visitPhi merges the lattice states of all phi arguments.
+// latEqual reports whether two lattice states describe the same value.
+func latEqual(a, b LatticeState) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	return a.Kind != LatCon || a.Con.Val == b.Con.Val
+}
+
+// visitPhi merges the lattice states of all phi arguments. States only move
+// up the lattice; this keeps non-SSA input with cyclic definitions from
+// oscillating forever.
 func visitPhi(f *ir.Function, p *ir.Phi, states []LatticeState, ssaWL map[uint32]bool) {
 	if !p.To.IsTmp() {
 		return
@@ -115,7 +125,9 @@ func visitPhi(f *ir.Function, p *ir.Phi, states []LatticeState, ssaWL map[uint32
 	for _, arg := range p.Args {
 		res = mergeLat(res, getLat(f, arg, states))
 	}
-	if res.Kind != states[p.To.Val].Kind || (res.Kind == LatCon && res.Con.Val != states[p.To.Val].Con.Val) {
+	cur := states[p.To.Val]
+	res = mergeLat(cur, res)
+	if !latEqual(res, cur) {
 		states[p.To.Val] = res
 		ssaWL[p.To.Val] = true
 	}
@@ -165,7 +177,9 @@ func visitIns(f *ir.Function, ins *ir.Instruction, states []LatticeState, ssaWL 
 		}
 	}
 
-	if res.Kind != states[ins.To.Val].Kind || (res.Kind == LatCon && res.Con.Val != states[ins.To.Val].Con.Val) {
+	cur := states[ins.To.Val]
+	res = mergeLat(cur, res)
+	if !latEqual(res, cur) {
 		states[ins.To.Val] = res
 		ssaWL[ins.To.Val] = true
 	}
