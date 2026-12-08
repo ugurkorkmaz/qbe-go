@@ -72,3 +72,39 @@ function l $external() {
 		t.Fatalf("external function address should use the GOT:\n%s", asm)
 	}
 }
+
+func TestCompileCommonData(t *testing.T) {
+	var out bytes.Buffer
+	target := &arm64.ARM64Target{Out: &out}
+	if err := pipeline.CompileSSA([]byte(`common data $zero = align 16 { z 32 }`), target); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, ".comm zero,32,16") {
+		t.Fatalf("common directive missing:\n%s", got)
+	}
+}
+
+func TestCompileDebugMetadata(t *testing.T) {
+	var out bytes.Buffer
+	target := &arm64.ARM64Target{Out: &out}
+	const src = `dbgfile "source.c"
+section ".text.f" "ax" export
+function w $f(w %a) {
+@start
+	dbgloc 10, 5
+	%x =w add %a, 1
+	dbgloc 11, 7
+	ret %x
+}
+`
+	if err := pipeline.CompileSSA([]byte(src), target); err != nil {
+		t.Fatal(err)
+	}
+	asm := out.String()
+	if !strings.Contains(asm, `.file 1 "source.c"`) {
+		t.Fatalf("debug file missing:\n%s", asm)
+	}
+	if !strings.Contains(asm, ".loc 1 10 5") || !strings.Contains(asm, ".loc 1 11 7") {
+		t.Fatalf("debug locations missing:\n%s", asm)
+	}
+}

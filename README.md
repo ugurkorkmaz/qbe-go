@@ -255,7 +255,7 @@ qbe-go [options] <input.ssa | ->
 | `-t` | host target | Select the target backend: `arm64_apple`, `arm64`, or `amd64` (`amd64_sysv` is an alias). Use `-t ?` or `-targets` to list them. |
 | `-O0` | off | Disable the optimization pipeline. |
 | `-O1` | on | Enable optimizations (the default). |
-| `-g` | off | Emit `.file`/`.loc` source line directives for DWARF line tables (ARM64). |
+| `-g` | off | Emit `.file`/`.loc` source line directives for DWARF line tables. |
 | `-dump-ir` | off | Dump IR after each pipeline stage to stderr. |
 | `-targets` | off | List available targets and exit. |
 | `-version` | off | Print the build version and exit. |
@@ -1224,7 +1224,9 @@ go test ./bench -bench . -benchmem -count=3
 
 QBE-Go is not a drop-in replacement for every QBE feature. It is a focused,
 independently implemented backend that follows QBE's IR design and validates
-itself against a substantial portion of the upstream test corpus.
+itself against a substantial portion of the upstream test corpus. For the
+supported targets it also implements QBE 1.3 section/common linkage,
+`dbgfile`/`dbgloc` debug directives, and sub-word ABI classes.
 
 On the representative `arm64_apple` workloads, object `__TEXT` sizes match or
 beat C QBE on all 12 samples: `mandel` is 332 B vs 352 B, `collatz` 188 B vs

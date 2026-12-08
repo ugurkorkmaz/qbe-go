@@ -32,8 +32,12 @@ type fpConst struct {
 type AMD64Target struct {
 	Out            io.Writer
 	CurrentGlobals []string
+	Debug          bool
+	SourceFile     string
 	err            error
 	labelSeq       int
+	fileEmitted    bool
+	debugSeen      map[uint32]bool
 
 	// Floating-point constants for the function currently being emitted.
 	fpConsts map[fpConstKey]string

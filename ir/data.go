@@ -20,10 +20,53 @@ type Data struct {
 	Label        string
 	Exported     bool
 	Thread       bool // emit as thread-local storage (Mach-O TLS on Apple)
+	Common       bool // emit as a common symbol rather than initialized data
 	Section      string
 	SectionFlags string
 	Align        uint64 // required byte alignment, or zero for the QBE default
 	Items        []DataItem
+}
+
+// CommonSize returns the number of zero bytes in a common data definition.
+// It reports false for initialized or non-byte-sized definitions, which QBE
+// rejects as common symbols.
+func (d *Data) CommonSize() (uint64, bool) {
+	var size uint64
+	for _, item := range d.Items {
+		if item.Label != "" || item.IsString {
+			return 0, false
+		}
+		switch item.Type {
+		case "z":
+			if item.Value < 0 {
+				return 0, false
+			}
+			size += uint64(item.Value)
+		case "b":
+			if item.Value != 0 {
+				return 0, false
+			}
+			size++
+		case "h":
+			if item.Value != 0 {
+				return 0, false
+			}
+			size += 2
+		case "w", "s":
+			if item.Value != 0 {
+				return 0, false
+			}
+			size += 4
+		case "l", "d":
+			if item.Value != 0 {
+				return 0, false
+			}
+			size += 8
+		default:
+			return 0, false
+		}
+	}
+	return size, true
 }
 
 // Program is a convenience container for a whole compilation unit.

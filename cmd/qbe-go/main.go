@@ -122,6 +122,12 @@ func runE(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 	case *amd64.AMD64Target:
 		t.Out = &asm
+		if debugLines {
+			t.Debug = true
+			if inputPath != "-" {
+				t.SourceFile = inputPath
+			}
+		}
 	}
 
 	opts := pipeline.Options{DisableOptimizations: optLevel == "0"}
@@ -248,7 +254,7 @@ Options:
   -t target     target: arm64_apple, arm64, amd64/amd64_sysv (default: %s)
   -O0           disable optimizations
   -O1           enable optimizations (default)
-  -g            emit source line debug directives (ARM64)
+  -g            emit source line debug directives
   -dump-ir      dump IR after each pipeline stage to stderr
   -targets      list available targets and exit
   -version      print version and exit

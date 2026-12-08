@@ -180,8 +180,37 @@ data $message = align 16 { b "hare", b 0 }
 	if f.RetCls != ir.Kw {
 		t.Fatalf("sub-word return class = %v, want Kw", f.RetCls)
 	}
+	if len(f.DebugFiles) != 1 || f.DebugFiles[0] != "/tmp/functions.ha" {
+		t.Fatalf("debug files = %v", f.DebugFiles)
+	}
+	if got := f.Blocks[0].Jmp.Debug; got.File != 1 || got.Line != 12 || got.Column != 7 {
+		t.Fatalf("jump debug loc = %+v", got)
+	}
 	data := p.GetData()
 	if len(data) != 1 || data[0].Section != ".data.strings" || data[0].Align != 16 {
 		t.Fatalf("unexpected data: %+v", data)
+	}
+}
+
+func TestParseCommonData(t *testing.T) {
+	p := parser.NewParser(`common data $zero = align 16 { z 32 }`)
+	p.Parse()
+	if err := p.Err(); err != nil {
+		t.Fatal(err)
+	}
+	data := p.GetData()
+	if len(data) != 1 || !data[0].Common || data[0].Align != 16 {
+		t.Fatalf("unexpected data: %+v", data)
+	}
+	if size, ok := data[0].CommonSize(); !ok || size != 32 {
+		t.Fatalf("common size = %d, ok=%v", size, ok)
+	}
+}
+
+func TestParseCommonDataRejectsInitializedBytes(t *testing.T) {
+	p := parser.NewParser(`common data $bad = { w 1 }`)
+	p.Parse()
+	if p.Err() == nil {
+		t.Fatal("expected initialized common data to fail")
 	}
 }
