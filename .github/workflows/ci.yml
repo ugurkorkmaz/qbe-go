@@ -117,3 +117,7 @@ jobs:
         run: go vet ./...
       - name: Tests
         run: go test -count=1 ./...
+      - name: AMD64 runtime corpus
+        env:
+          QBE_RUNTIME: "1"
+        run: go test -count=1 ./test -timeout 400s

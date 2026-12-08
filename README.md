@@ -892,8 +892,8 @@ pull request and all five checks before merge:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   a benchmark smoke run, and the opt-in runtime suites.
-- **Linux build:** `go vet`, the platform-independent suite, and AMD64
-  compile/assemble/runtime tests on x86_64.
+- **Linux build:** `go vet`, the platform-independent suite, AMD64 compile/
+  assemble tests, and the opt-in upstream runtime corpus on x86_64.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
   regalloc, frontend, and runtime suites on native ARM64 hardware.
 - **Fuzz smoke:** short parser and pipeline fuzzing runs against both Mach-O
@@ -1102,7 +1102,7 @@ users can replace any stage while keeping the rest of the pipeline intact.
 - More aggressive conditional constant propagation and loop optimizations.
 - Further register-allocation and copy-coalescing tuning.
 - Promote AMD64 from experimental: dynamic allocation, external TLS/PIE and
-  shared libraries, the Windows ABI, and dedicated corpus CI.
+  shared libraries, and the Windows ABI.
 - More upstream QBE tests and cross-target CI.
 
 ---

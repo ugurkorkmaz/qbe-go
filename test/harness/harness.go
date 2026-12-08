@@ -15,16 +15,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ugurkorkmaz/qbe-go/arch"
+	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
 const outputLimit = 256 << 10
 
-// Target returns the ARM64 target used by integration tests. QBE_TARGET can
-// force "arm64" (ELF/AAPCS64) or "arm64_apple" (Mach-O); otherwise the host
-// ABI is selected.
-func Target() *arm64.ARM64Target {
+// Target returns the native integration-test target. On amd64 the Linux
+// System V backend is used; on arm64 QBE_TARGET can force "arm64"
+// (ELF/AAPCS64) or "arm64_apple" (Mach-O), otherwise the host ABI is selected.
+func Target() arch.Target {
+	if runtime.GOARCH == "amd64" {
+		return &amd64.AMD64Target{}
+	}
 	apple := runtime.GOOS == "darwin"
 	switch os.Getenv("QBE_TARGET") {
 	case "arm64_apple":
@@ -54,7 +59,12 @@ func CompileSSAWithOptions(t testing.TB, ssa []byte, opts pipeline.Options) []by
 	t.Helper()
 	target := Target()
 	var out bytes.Buffer
-	target.Out = &out
+	switch t := target.(type) {
+	case *arm64.ARM64Target:
+		t.Out = &out
+	case *amd64.AMD64Target:
+		t.Out = &out
+	}
 	if err := pipeline.CompileSSAWithOptions(ssa, target, opts); err != nil {
 		t.Fatalf("compile SSA: %v\n%s", err, ssa)
 	}

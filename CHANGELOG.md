@@ -22,6 +22,9 @@ All notable changes to this project will be documented in this file.
   moves and indirect call targets cannot be clobbered by ABI register setup.
   Float values live across calls spill because System V has no callee-saved
   XMM registers.
+- The upstream corpus test package now selects ARM64 or AMD64 from the host
+  architecture. Linux x86_64 CI runs the opt-in runtime corpus, including
+  `dark.ssa`, in addition to the existing AMD64 smoke tests.
 
 ### Fixed
 
