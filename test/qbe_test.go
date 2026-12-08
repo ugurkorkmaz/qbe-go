@@ -158,9 +158,10 @@ var runtimeTests = []string{
 }
 
 // dark.ssa is skipped by upstream on arm64 because it deliberately walks the
-// incoming stack frame. The SysV AMD64 backend supports that layout, so run it
-// there in addition to the shared corpus.
-var amd64CompileTests = []string{"dark.ssa"}
+// incoming stack frame. _chacha20.ssa is an upstream register-pressure stress
+// test. The SysV AMD64 backend supports both, so run them there in addition to
+// the shared corpus.
+var amd64CompileTests = []string{"dark.ssa", "_chacha20.ssa"}
 var amd64RuntimeTests = []string{"dark.ssa"}
 
 // compileFile parses one .ssa file and runs the same compilation pipeline as

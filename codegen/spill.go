@@ -91,7 +91,15 @@ func Spill(f *ir.Function, target arch.Target) {
 		}
 	}
 
-	rewriteSpills(f)
+	gprCache := regs.GPRSpillLimit / 4
+	if gprCache < 1 {
+		gprCache = 1
+	}
+	fprCache := regs.FPRSpillLimit / 4
+	if fprCache < 1 {
+		fprCache = 1
+	}
+	rewriteSpills(f, gprCache, fprCache)
 	lowerAllocs(f)
 }
 
@@ -308,10 +316,27 @@ func spillLowCost(f *ir.Function, temps []uint32, limit int) {
 // rewriteSpills replaces spilled temporaries with short-lived register
 // temporaries. Reloads are cached within a block until a call or a
 // redefinition, so consecutive uses do not repeatedly read the same slot.
-func rewriteSpills(f *ir.Function) {
+func rewriteSpills(f *ir.Function, gprCap, fprCap int) {
 	for _, b := range f.Blocks {
 		newIns := make([]ir.Instruction, 0, len(b.Ins))
 		cache := make(map[uint32]ir.Ref)
+		cachedGPR, cachedFPR := 0, 0
+		noteCached := func(t uint32, r ir.Ref) {
+			if _, ok := cache[t]; ok {
+				cache[t] = r
+				return
+			}
+			cache[t] = r
+			if f.Temps[t].Cls.IsFloat() {
+				cachedFPR++
+			} else {
+				cachedGPR++
+			}
+			if cachedGPR > gprCap || cachedFPR > fprCap {
+				clear(cache)
+				cachedGPR, cachedFPR = 0, 0
+			}
+		}
 
 		reload := func(t uint32) ir.Ref {
 			if r, ok := cache[t]; ok {
@@ -327,7 +352,7 @@ func rewriteSpills(f *ir.Function) {
 				To:  tmp,
 				Arg: [3]ir.Ref{ir.NewSlot(uint32(slot)), ir.Undef, ir.Undef},
 			})
-			cache[t] = tmp
+			noteCached(t, tmp)
 			return tmp
 		}
 
@@ -345,6 +370,7 @@ func rewriteSpills(f *ir.Function) {
 			// value. The call result is cached after this barrier.
 			if ins.Op == ir.Ocall || ins.Op == ir.Otlsaddr {
 				clear(cache)
+				cachedGPR, cachedFPR = 0, 0
 			}
 
 			if ins.To.IsTmp() && f.Temps[ins.To.Val].Slot != -1 {
@@ -373,7 +399,7 @@ func rewriteSpills(f *ir.Function) {
 					Cls: cls,
 					Arg: [3]ir.Ref{tmp, ir.NewSlot(uint32(slot)), ir.Undef},
 				})
-				cache[origTmp.Val] = tmp
+				noteCached(origTmp.Val, tmp)
 			}
 		}
 
