@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 - Completed the public API documentation audit: every exported package,
   type, function, method, field, variable, and constant now has a Go doc
   comment.
+- Added an `internal/apidoc` test that fails when a supported public package
+  gains an undocumented export.
 - Unexported target-internal ARM64/AMD64 state (`CurrentGlobals`, pending
   comparison state) and ARM64 ABI classification constants that were never
   usable outside the target.
