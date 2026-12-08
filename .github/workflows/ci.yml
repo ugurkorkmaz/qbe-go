@@ -25,8 +25,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.mod
+          cache: false
       - name: Verify arm64 toolchain
         run: test "$(go env GOARCH)" = "arm64"
       - name: Check formatting
