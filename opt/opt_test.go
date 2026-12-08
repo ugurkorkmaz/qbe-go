@@ -753,3 +753,35 @@ func TestPhiElimParallelCopies(t *testing.T) {
 	check(start, 0, 3)
 	check(body, 2, 2)
 }
+
+// TestSimplifyCFGBypassesEmptyJumpChain checks that retargeting a predecessor
+// through one empty block is visible when the next empty block is removed.
+func TestSimplifyCFGBypassesEmptyJumpChain(t *testing.T) {
+	b := builder.NewBuilder("cfg_simplify_chain")
+	start := b.Block("start")
+	first := b.Block("first")
+	second := b.Block("second")
+	done := b.Block("done")
+	b.SetBlock(start)
+	p := b.Param(ir.Kw, "p")
+	b.Jnz(p, first, done)
+	b.SetBlock(first)
+	b.Jmp(second)
+	b.SetBlock(second)
+	b.Jmp(done)
+	b.SetBlock(done)
+	b.Ret(ir.Kw, b.Con(1))
+
+	f := b.Build()
+	if !opt.SimplifyCFG(f) {
+		t.Fatal("expected empty blocks to be removed")
+	}
+	if start.S1 != done || start.S2 != done {
+		t.Fatalf("predecessors not retargeted: s1=%v s2=%v", start.S1, start.S2)
+	}
+	for _, blk := range f.Blocks {
+		if blk == first || blk == second {
+			t.Fatalf("empty jump block @%s survived", blk.Name)
+		}
+	}
+}

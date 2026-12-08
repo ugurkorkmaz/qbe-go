@@ -107,3 +107,13 @@ func TestRunAtomicOutput(t *testing.T) {
 		t.Fatal("failed compile replaced the existing output file")
 	}
 }
+
+func TestAMD64SysVAlias(t *testing.T) {
+	target, err := newTarget("amd64_sysv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Name() != "amd64" {
+		t.Fatalf("alias target name = %q, want amd64", target.Name())
+	}
+}

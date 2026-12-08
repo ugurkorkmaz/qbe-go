@@ -68,6 +68,7 @@ const (
 	Jretc          // return an aggregate through a pointer
 	Jjmp           // unconditional jump (or fallthrough)
 	Jjnz           // branch when Arg is nonzero
+	Jhlt           // halt/trap
 )
 
 // Class returns the value class carried by a return jump. Non-return jumps

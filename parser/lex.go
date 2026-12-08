@@ -27,6 +27,7 @@ const (
 	TokLBrace // {
 	TokRBrace // }
 	TokColon  // :
+	TokPlus   // +
 
 	// Keywords
 	TokExport
@@ -118,7 +119,15 @@ func (l *Lexer) Lex() Token {
 		return Token{Kind: TokRBrace, Val: "}", Line: l.line}
 	case ':':
 		return Token{Kind: TokColon, Val: ":", Line: l.line}
+	case '+':
+		return Token{Kind: TokPlus, Val: "+", Line: l.line}
 	case '$':
+		if l.peek() == '"' {
+			l.next()
+			tok := l.lexString()
+			tok.Kind = TokGlobal
+			return tok
+		}
 		return l.lexIdent(TokGlobal)
 	case '%':
 		return l.lexIdent(TokLocal)
@@ -218,8 +227,8 @@ func (l *Lexer) lexNumber(first rune) Token {
 	return Token{Kind: TokNumber, Val: l.input[start:l.pos], Line: l.line}
 }
 
-// lexString reads a quoted string and decodes common C escapes
-// (\n, \t, \r, \0, \\, \", \xNN).
+// lexString reads a quoted string and decodes C escapes
+// (\n, \t, \r, octal \ooo, \\, \", \xNN).
 func (l *Lexer) lexString() Token {
 	var out []byte
 	for {
@@ -243,8 +252,17 @@ func (l *Lexer) lexString() Token {
 			out = append(out, '\t')
 		case 'r':
 			out = append(out, '\r')
-		case '0':
-			out = append(out, 0)
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			val := int(esc - '0')
+			for i := 0; i < 2; i++ {
+				d := l.peek()
+				if d < '0' || d > '7' {
+					break
+				}
+				l.next()
+				val = val*8 + int(d-'0')
+			}
+			out = append(out, byte(val))
 		case '\\':
 			out = append(out, '\\')
 		case '"':

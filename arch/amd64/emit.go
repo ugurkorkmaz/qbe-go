@@ -3,6 +3,7 @@ package amd64
 import (
 	"fmt"
 
+	"github.com/ugurkorkmaz/qbe-go/internal/asmfmt"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -215,11 +216,22 @@ func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stac
 			}, f)
 		}
 		t.emitEpilogue(f, stackSize, useFrame)
+	case ir.Jhlt:
+		fmt.Fprintf(t.w(), "\tud2\n")
 	case ir.Jretc:
 		t.fail("amd64: aggregate returns are not supported")
 	default:
 		t.fail("amd64: unsupported terminator %v", b.Jmp.Type)
 	}
+}
+
+// dataLabel formats a symbol reference with an optional byte offset.
+func dataLabel(pfx string, item ir.DataItem) string {
+	label := pfx + item.Label
+	if item.Value != 0 {
+		label += fmt.Sprintf("%+d", item.Value)
+	}
+	return label
 }
 
 func (t *AMD64Target) emitData(d *ir.Data) {
@@ -240,18 +252,30 @@ func (t *AMD64Target) emitData(d *ir.Data) {
 		switch item.Type {
 		case "b":
 			if item.Label != "" {
-				fmt.Fprintf(t.w(), "\t.byte %s\n", item.Label)
-			} else if item.String != "" {
-				fmt.Fprintf(t.w(), "\t.ascii %q\n", item.String)
+				fmt.Fprintf(t.w(), "\t.byte %s\n", dataLabel("", item))
+			} else if item.IsString || item.String != "" {
+				fmt.Fprintf(t.w(), "\t.ascii %s\n", asmfmt.QuoteString(item.String))
 			} else {
 				fmt.Fprintf(t.w(), "\t.byte %d\n", item.Value)
 			}
 		case "h":
-			fmt.Fprintf(t.w(), "\t.hword %d\n", item.Value)
+			if item.Label != "" {
+				fmt.Fprintf(t.w(), "\t.hword %s\n", dataLabel("", item))
+			} else {
+				fmt.Fprintf(t.w(), "\t.hword %d\n", item.Value)
+			}
 		case "w", "s":
-			fmt.Fprintf(t.w(), "\t.long %d\n", item.Value)
+			if item.Label != "" {
+				fmt.Fprintf(t.w(), "\t.long %s\n", dataLabel("", item))
+			} else {
+				fmt.Fprintf(t.w(), "\t.long %d\n", item.Value)
+			}
 		case "l", "d":
-			fmt.Fprintf(t.w(), "\t.quad %d\n", item.Value)
+			if item.Label != "" {
+				fmt.Fprintf(t.w(), "\t.quad %s\n", dataLabel("", item))
+			} else {
+				fmt.Fprintf(t.w(), "\t.quad %d\n", item.Value)
+			}
 		case "z":
 			fmt.Fprintf(t.w(), "\t.zero %d\n", item.Value)
 		}

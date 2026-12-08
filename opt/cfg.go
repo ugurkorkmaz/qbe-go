@@ -56,6 +56,10 @@ func SimplifyCFG(f *ir.Function) bool {
 			removeBlock(f, b)
 			changed = true
 			changedAny = true
+			// Recompute predecessor lists before bypassing another block:
+			// the previous removal can make a predecessor reachable through
+			// a block that was not in its old Pred slice.
+			break
 		}
 		if changed {
 			continue
@@ -84,6 +88,7 @@ func SimplifyCFG(f *ir.Function) bool {
 			removeBlock(f, b)
 			changed = true
 			changedAny = true
+			break
 		}
 		if !changed {
 			break

@@ -93,11 +93,11 @@ func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 		t.emitExt(ins, f)
 	case ir.Oexts:
 		dst := t.formatRef(ins.To, ir.Kd, f)
-		src := t.formatRef(ins.Arg[0], ir.Ks, f)
+		src := t.floatOperand(ins.Arg[0], ir.Ks, f, scratchFPR0)
 		fmt.Fprintf(t.w(), "\tfcvt %s, %s\n", dst, src)
 	case ir.Otruncd:
 		dst := t.formatRef(ins.To, ir.Ks, f)
-		src := t.formatRef(ins.Arg[0], ir.Kd, f)
+		src := t.floatOperand(ins.Arg[0], ir.Kd, f, scratchFPR0)
 		fmt.Fprintf(t.w(), "\tfcvt %s, %s\n", dst, src)
 	case ir.Ostosi, ir.Ostoui, ir.Odtosi, ir.Odtoui:
 		t.emitFpToInt(ins, f)
@@ -259,7 +259,7 @@ func (t *ARM64Target) emitStore(cmd string, value, addr ir.Ref, cls ir.Class, of
 // emitExt lowers sign/zero extension pseudo-ops (extsb, extub, ...).
 func (t *ARM64Target) emitExt(ins ir.Instruction, f *ir.Function) {
 	dst := t.formatRef(ins.To, ins.Cls, f)
-	src := t.formatRef(ins.Arg[0], ir.Kw, f)
+	src := t.intOperand(ins.Arg[0], ir.Kw, f, scratchGPR0)
 
 	switch ins.Op {
 	case ir.Oextsb:
@@ -289,23 +289,23 @@ func (t *ARM64Target) emitCast(ins ir.Instruction, f *ir.Function) {
 	switch {
 	case dstFPR && !srcFPR:
 		if ins.Cls == ir.Ks {
-			fmt.Fprintf(t.w(), "\tfmov %s, %s\n",
-				t.formatRef(ins.To, ir.Ks, f), t.formatRef(srcRef, ir.Kw, f))
+			src := t.intOperand(srcRef, ir.Kw, f, scratchGPR0)
+			fmt.Fprintf(t.w(), "\tfmov %s, %s\n", t.formatRef(ins.To, ir.Ks, f), src)
 		} else {
-			fmt.Fprintf(t.w(), "\tfmov %s, %s\n",
-				t.formatRef(ins.To, ir.Kd, f), t.formatRef(srcRef, ir.Kl, f))
+			src := t.intOperand(srcRef, ir.Kl, f, scratchGPR0)
+			fmt.Fprintf(t.w(), "\tfmov %s, %s\n", t.formatRef(ins.To, ir.Kd, f), src)
 		}
 	case !dstFPR && srcFPR:
 		if ins.Cls == ir.Kw {
-			fmt.Fprintf(t.w(), "\tfmov %s, %s\n",
-				t.formatRef(ins.To, ir.Kw, f), t.formatRef(srcRef, ir.Ks, f))
+			src := t.floatOperand(srcRef, ir.Ks, f, scratchFPR0)
+			fmt.Fprintf(t.w(), "\tfmov %s, %s\n", t.formatRef(ins.To, ir.Kw, f), src)
 		} else {
-			fmt.Fprintf(t.w(), "\tfmov %s, %s\n",
-				t.formatRef(ins.To, ir.Kl, f), t.formatRef(srcRef, ir.Kd, f))
+			src := t.floatOperand(srcRef, ir.Kd, f, scratchFPR0)
+			fmt.Fprintf(t.w(), "\tfmov %s, %s\n", t.formatRef(ins.To, ir.Kl, f), src)
 		}
 	default:
 		dst := t.formatRef(ins.To, ins.Cls, f)
-		src := t.formatRef(srcRef, ins.Cls, f)
+		src := t.intOperand(srcRef, ins.Cls, f, scratchGPR0)
 		if dst != src {
 			if ins.Cls.IsFloat() || srcFPR {
 				fmt.Fprintf(t.w(), "\tfmov %s, %s\n", dst, src)
@@ -329,8 +329,9 @@ func (t *ARM64Target) emitFpToInt(ins ir.Instruction, f *ir.Function) {
 	if ins.Op == ir.Ostoui || ins.Op == ir.Odtoui {
 		cmd = "fcvtzu"
 	}
+	src := t.floatOperand(ins.Arg[0], srcCls, f, scratchFPR0)
 	fmt.Fprintf(t.w(), "\t%s %s, %s\n",
-		cmd, t.formatRef(ins.To, ins.Cls, f), t.formatRef(ins.Arg[0], srcCls, f))
+		cmd, t.formatRef(ins.To, ins.Cls, f), src)
 }
 
 // emitIntToFp converts signed/unsigned integers to float/double with
@@ -345,8 +346,9 @@ func (t *ARM64Target) emitIntToFp(ins ir.Instruction, f *ir.Function) {
 	if ins.Op == ir.Ouwtof || ins.Op == ir.Oultof {
 		cmd = "ucvtf"
 	}
+	src := t.intOperand(ins.Arg[0], srcCls, f, scratchGPR0)
 	fmt.Fprintf(t.w(), "\t%s %s, %s\n",
-		cmd, t.formatRef(ins.To, ins.Cls, f), t.formatRef(ins.Arg[0], srcCls, f))
+		cmd, t.formatRef(ins.To, ins.Cls, f), src)
 }
 
 // emitMadd emits a fused multiply-add/subtract:

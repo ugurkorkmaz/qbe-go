@@ -251,7 +251,7 @@ qbe-go [options] <input.ssa | ->
 | Flag | Default | Description |
 |---|---|---|
 | `-o` | standard output | Write assembly to a file; use `-` for stdout. File output is written atomically after a successful compile. |
-| `-t` | host target | Select the target backend: `arm64_apple`, `arm64`, or `amd64`. Use `-t ?` or `-targets` to list them. |
+| `-t` | host target | Select the target backend: `arm64_apple`, `arm64`, or `amd64` (`amd64_sysv` is an alias). Use `-t ?` or `-targets` to list them. |
 | `-O0` | off | Disable the optimization pipeline. |
 | `-O1` | on | Enable optimizations (the default). |
 | `-g` | off | Emit `.file`/`.loc` source line directives for DWARF line tables (ARM64). |
@@ -801,6 +801,26 @@ QBE_RUNTIME=1 go test ./test -run TestOriginalRuntime -v
 - Expected output and C driver code are extracted from the upstream
   `>>> output` / `>>> driver` comment sections.
 
+### cproc integration
+
+`test/cproc/` compiles C with [cproc], feeds the generated QBE IR through
+QBE-Go, then assembles, links, and runs the result. It is an opt-in external
+integration suite because cproc is a separate C compiler:
+
+```sh
+CPROC=/path/to/cproc/cproc CPROC_SOURCE=/path/to/cproc \
+  go test -count=1 ./test/cproc -v
+```
+
+`cproc-qbe` must be next to the `cproc` binary. `CPROC_SOURCE` is optional and
+adds cproc's golden `.qbe` outputs to the compile-only corpus. CI builds the
+pinned cproc commit and runs the suite on both Linux x86_64 and Linux ARM64. The
+runtime suite covers arithmetic, control flow, structs, bitfields, floats,
+varargs, function pointers, VLAs, TLS, global initializers, and libc string
+calls.
+
+[cproc]: https://github.com/michaelforney/cproc
+
 ### Semantic, differential, and pressure tests
 
 The runtime suite also includes generated tests under `test/`:
@@ -913,15 +933,18 @@ pull request and all five checks before merge:
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   a benchmark smoke run, and the opt-in runtime suites.
 - **Linux build:** `go vet`, the platform-independent suite, AMD64 compile/
-  assemble tests, and the opt-in upstream runtime corpus on x86_64.
+  assemble tests, cproc integration, and the opt-in upstream runtime corpus on
+  x86_64.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
-  regalloc, frontend, and runtime suites on native ARM64 hardware.
+  regalloc, frontend, cproc integration, and runtime suites on native ARM64
+  hardware.
 - **Fuzz smoke:** short parser and pipeline fuzzing runs against both Mach-O
   and ELF emission.
 - **Coverage:** generates and uploads the coverage profile.
 
-No secrets or external services are required. The same checks are available
-through the developer CLI:
+No secrets are required. The cproc job downloads a pinned public source archive
+and builds it with the host C compiler. The same checks are available through
+the developer CLI:
 
 ```sh
 go vet ./...
@@ -1046,6 +1069,7 @@ temporaries that actually occur in the IR.
 | `arch/arm64/` | ARM64 lowering, AAPCS64 ABI, peepholes, and assembly emission. |
 | `arch/amd64/` | Linux/System V AMD64 target. |
 | `test/` | Upstream-derived `.ssa` corpus and safe test harness. |
+| `test/cproc/` | Optional cproc-to-QBE integration suite. |
 | `test/harness/` | Shared compile/assemble/run support for integration tests. |
 | `test/semantic/` | Deterministic random programs with an expected-result oracle. |
 | `test/differential/` | Optimized vs lowering-only pipeline comparisons. |
