@@ -40,6 +40,10 @@ type AMD64Target struct {
 	fpOrder  []fpConst
 	fpSeq    int
 
+	// Symbol binding information for position-independent addressing.
+	symLocal    map[string]bool
+	symExported map[string]bool
+
 	// Variadic state for the function currently being lowered.
 	varargGP    int
 	varargFP    int
@@ -58,6 +62,32 @@ func (t *AMD64Target) w() io.Writer {
 
 // Simplify applies AMD64 address-folding peepholes.
 func (t *AMD64Target) Simplify(f *ir.Function) { t.foldAddresses(f) }
+
+func (t *AMD64Target) markSymbol(name string, exported bool) {
+	if t.symLocal == nil {
+		t.symLocal = make(map[string]bool)
+		t.symExported = make(map[string]bool)
+	}
+	t.symLocal[name] = true
+	if exported {
+		t.symExported[name] = true
+	}
+}
+
+func (t *AMD64Target) symbolNeedsGOT(name string) bool {
+	if t.symExported[name] {
+		return true
+	}
+	return !t.symLocal[name]
+}
+
+func (t *AMD64Target) emitSymAddr(dst, sym string) {
+	if t.symbolNeedsGOT(sym) {
+		fmt.Fprintf(t.w(), "\tmovq %s@GOTPCREL(%%rip), %s\n", sym, dst)
+		return
+	}
+	fmt.Fprintf(t.w(), "\tleaq %s(%%rip), %s\n", sym, dst)
+}
 
 func (t *AMD64Target) fail(format string, args ...any) {
 	if t.err == nil {

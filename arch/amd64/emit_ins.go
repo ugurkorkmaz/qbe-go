@@ -126,7 +126,7 @@ func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 			fmt.Fprintf(t.w(), "\tmovl $%d, %s\n", int32(val), dst)
 		}
 	case ir.RSym:
-		fmt.Fprintf(t.w(), "\tleaq %s(%%rip), %s\n", t.formatRef(src, ir.Kl, f), dst)
+		t.emitSymAddr(dst, t.formatRef(src, ir.Kl, f))
 	case ir.RFrame, ir.RSlot, ir.RArg:
 		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(src, 0, f), dst)
 	default:
@@ -644,7 +644,7 @@ func (t *AMD64Target) emitTlsAddr(ins ir.Instruction, f *ir.Function) {
 	sym := t.formatRef(ins.Arg[0], ir.Kl, f)
 	dst := t.formatRef(ins.To, ir.Kl, f)
 	fmt.Fprintf(t.w(), "\tmovq %%fs:0, %%rax\n")
-	fmt.Fprintf(t.w(), "\tleaq %s@tpoff(%%rax), %%rax\n", sym)
+	fmt.Fprintf(t.w(), "\taddq %s@gottpoff(%%rip), %%rax\n", sym)
 	if dst != "%rax" {
 		fmt.Fprintf(t.w(), "\tmovq %%rax, %s\n", dst)
 	}

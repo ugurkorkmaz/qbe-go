@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- AMD64 PIE and shared-library support: exported/external data and address
+  references use GOTPCREL, TLS uses initial-exec, and regression tests cover
+  shared-library PIC and external TLS.
+
+### Changed
+
+- AMD64 is promoted from an experimental target to a supported Linux/System V
+  target.
+
 ## [v0.9.0] - 2026-12-08
 
 This release consolidates development tooling into a single Go CLI, improves
