@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `cmd/qbe-dev`: unified developer CLI with `test`,
+  `bench corpus|size|time|runtime|all`, and `example` subcommands. Object-size
+  comparisons read ELF/Mach-O sections directly with Go's `debug` packages.
+
+### Changed
+
+- Replaced the shell/Python comparison and demo scripts with the Go
+  `cmd/qbe-dev` tool and shared `internal/devtool` helpers.
+
 ## [v0.8.1] - 2026-12-08
 
 This patch fixes two robustness issues found after the v0.8.0 release. The
