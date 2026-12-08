@@ -1,0 +1,185 @@
+package amd64
+
+import (
+	"fmt"
+
+	"github.com/ugurkorkmaz/qbe-go/ir"
+)
+
+func (t *AMD64Target) intOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch string) string {
+	switch r.Kind {
+	case ir.RInt:
+		return fmt.Sprintf("$%d", int32(r.Val))
+	case ir.RCon:
+		val := int64(f.Constants[r.Val].Val)
+		if cls == ir.Kl && (val < -2147483648 || val > 2147483647) {
+			fmt.Fprintf(t.w(), "\tmovabsq $%d, %s\n", f.Constants[r.Val].Val, scratch)
+			return scratch
+		}
+		if cls == ir.Kl {
+			return fmt.Sprintf("$%d", val)
+		}
+		return fmt.Sprintf("$%d", int32(val))
+	case ir.RSym:
+		fmt.Fprintf(t.w(), "\tleaq %s(%%rip), %s\n", t.formatRef(r, ir.Kl, f), scratch64(scratch))
+		return scratch
+	case ir.RFrame, ir.RSlot, ir.RArg:
+		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(r, 0), scratch64(scratch))
+		return scratch
+	}
+	return t.formatRef(r, cls, f)
+}
+
+func (t *AMD64Target) floatOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch string) string {
+	switch r.Kind {
+	case ir.RReg:
+		if r.Val >= XMM0 {
+			return t.formatRef(r, cls, f)
+		}
+	case ir.RCon:
+		t.loadFloatConst(f.Constants[r.Val].Val, cls, scratch)
+		return scratch
+	case ir.RInt:
+		t.loadFloatConst(uint64(int32(r.Val)), cls, scratch)
+		return scratch
+	}
+	t.fail("amd64: expected a floating-point register, got %v", r.Kind)
+	return scratch
+}
+
+func scratch64(name string) string {
+	switch name {
+	case "%r11d":
+		return "%r11"
+	case "%eax":
+		return "%rax"
+	}
+	return name
+}
+
+func (t *AMD64Target) loadFloatConst(val uint64, cls ir.Class, scratch string) {
+	if cls == ir.Ks {
+		fmt.Fprintf(t.w(), "\tmovl $%d, %%r11d\n", uint32(val))
+		fmt.Fprintf(t.w(), "\tmovd %%r11d, %s\n", scratch)
+		return
+	}
+	fmt.Fprintf(t.w(), "\tmovabsq $%d, %%rax\n", val)
+	fmt.Fprintf(t.w(), "\tmovq %%rax, %s\n", scratch)
+}
+
+func (t *AMD64Target) reg(r ir.Ref, cls ir.Class, f *ir.Function) string {
+	if r.Kind != ir.RReg {
+		t.fail("amd64: expected a register destination, got %v", r.Kind)
+		return "%rax"
+	}
+	return t.formatRef(r, cls, f)
+}
+
+func (t *AMD64Target) Reg32Name(r ir.Ref, cls ir.Class, f *ir.Function) string {
+	if r.Kind == ir.RReg {
+		if r.Val >= XMM0 {
+			return t.formatRef(r, cls, f)
+		}
+		return "%" + t.Reg32(int(r.Val))
+	}
+	return t.formatRef(r, cls, f)
+}
+
+func (t *AMD64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
+	switch r.Kind {
+	case ir.RReg:
+		if r.Val >= XMM0 {
+			return "%" + t.RegName(int(r.Val))
+		}
+		switch cls {
+		case ir.Kb:
+			return "%" + t.Reg8(int(r.Val))
+		case ir.Kh:
+			return "%" + t.Reg16(int(r.Val))
+		case ir.Kw:
+			return "%" + t.Reg32(int(r.Val))
+		default:
+			return "%" + t.RegName(int(r.Val))
+		}
+	case ir.RCon:
+		return fmt.Sprintf("%d", f.Constants[r.Val].Val)
+	case ir.RInt:
+		return fmt.Sprintf("%d", int32(r.Val))
+	case ir.RSym:
+		idx := int(r.Val)
+		if idx < len(t.CurrentGlobals) {
+			return t.CurrentGlobals[idx]
+		}
+		return fmt.Sprintf("sym_%d", idx)
+	case ir.RFrame:
+		return fmt.Sprintf("-%d(%%rbp)", r.Val)
+	case ir.RSlot:
+		return fmt.Sprintf("-%d(%%rbp)", (r.Val+1)*8)
+	case ir.RArg:
+		return fmt.Sprintf("%d(%%rbp)", 16+r.Val)
+	default:
+		return fmt.Sprintf("ref_%d", r.Val)
+	}
+}
+
+func (t *AMD64Target) addr(r ir.Ref, off int32) string {
+	switch r.Kind {
+	case ir.RReg:
+		if int(off) == 0 {
+			return "(" + t.formatRef(r, ir.Kl, nil) + ")"
+		}
+		return fmt.Sprintf("%d(%s)", off, t.formatRef(r, ir.Kl, nil))
+	case ir.RFrame:
+		return fmt.Sprintf("-%d(%%rbp)", int(r.Val)-int(off))
+	case ir.RSlot:
+		return fmt.Sprintf("-%d(%%rbp)", (int(r.Val)+1)*8-int(off))
+	case ir.RArg:
+		return fmt.Sprintf("%d(%%rbp)", 16+int(r.Val)+int(off))
+	case ir.RSym:
+		return fmt.Sprintf("%s(%%rip)", t.formatRef(r, ir.Kl, nil))
+	default:
+		t.fail("amd64: unsupported address %v", r.Kind)
+		return "0(%rbp)"
+	}
+}
+
+func (t *AMD64Target) immValue(r ir.Ref, f *ir.Function) int64 {
+	if r.Kind == ir.RCon {
+		return int64(f.Constants[r.Val].Val)
+	}
+	return int64(int32(r.Val))
+}
+
+func (t *AMD64Target) suffix(cls ir.Class) string {
+	switch cls {
+	case ir.Kw, ir.Kb, ir.Kh:
+		return "l"
+	case ir.Kl:
+		return "q"
+	case ir.Ks:
+		return "ss"
+	case ir.Kd:
+		return "sd"
+	default:
+		return "q"
+	}
+}
+
+func (t *AMD64Target) mov(cls ir.Class) string {
+	switch cls {
+	case ir.Kb:
+		return "movb"
+	case ir.Kh:
+		return "movw"
+	case ir.Kw:
+		return "movl"
+	case ir.Kl:
+		return "movq"
+	case ir.Ks:
+		return "movss"
+	case ir.Kd:
+		return "movsd"
+	default:
+		return "movq"
+	}
+}

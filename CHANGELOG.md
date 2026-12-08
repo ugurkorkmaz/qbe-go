@@ -15,10 +15,16 @@ All notable changes to this project will be documented in this file.
 - Register allocation and spilling now obtain register-file masks, allocation
   order, callee-saved sets, call clobbers, and spill limits from
   `arch.Target.Registers` instead of ARM64 constants in generic codegen.
+- The AMD64 backend is split into focused files (`target`, `regs`, `abi`,
+  `emit`, `emit_ins`, `isel`), matching the ARM64 layout.
+
 ### Fixed
 
 - SSA construction now gives comparison results the word class even though
   `ins.Cls` carries the operand class for emission.
+- AMD64 materializes floating-point constants used as comparison or arithmetic
+  operands, implements QBE's ordered NaN semantics for float comparisons, and
+  loads global-address operands with `lea` instead of a memory access.
 
 
 ## [v0.7.1] - 2026-12-08

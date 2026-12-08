@@ -122,6 +122,86 @@ export function w $main() {
 	}
 }
 
+func TestFloatComparisons(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `function w $lt(d %x, d %y) {
+@start
+	%r =w cltd %x, %y
+	ret %r
+}
+function w $le(d %x, d %y) {
+@start
+	%r =w cled %x, %y
+	ret %r
+}
+function w $gt(d %x, d %y) {
+@start
+	%r =w cgtd %x, %y
+	ret %r
+}
+function w $ge(d %x, d %y) {
+@start
+	%r =w cged %x, %y
+	ret %r
+}
+function w $eq(d %x, d %y) {
+@start
+	%r =w ceqd %x, %y
+	ret %r
+}
+function w $ne(d %x, d %y) {
+@start
+	%r =w cned %x, %y
+	ret %r
+}
+function w $o(d %x, d %y) {
+@start
+	%r =w cod %x, %y
+	ret %r
+}
+function w $uo(d %x, d %y) {
+@start
+	%r =w cuod %x, %y
+	ret %r
+}
+function w $cle1(d %x) {
+@start
+	%r =w cled %x, d_1
+	ret %r
+}
+export function w $main() {
+@start
+	%nan =d copy d_NaN
+	%one =d copy d_1
+	%half =d copy d_0.5
+	%r0 =w call $lt(d %nan, d %one)
+	%r1 =w call $le(d %nan, d %one)
+	%r2 =w call $gt(d %nan, d %one)
+	%r3 =w call $ge(d %nan, d %one)
+	%r4 =w call $eq(d %nan, d %nan)
+	%r5 =w call $ne(d %nan, d %nan)
+	%r6 =w call $o(d %nan, d %one)
+	%r7 =w call $uo(d %nan, d %one)
+	%r8 =w call $cle1(d %half)
+	%s0 =w add %r0, %r1
+	%s1 =w add %s0, %r2
+	%s2 =w add %s1, %r3
+	%s3 =w add %s2, %r4
+	%s4 =w add %s3, %r5
+	%s5 =w add %s4, %r6
+	%s6 =w add %s5, %r7
+	%s7 =w add %s6, %r8
+	ret %s7
+}
+`
+	// Only ne(NaN, NaN), uo(NaN, 1), and cle1(0.5) are true.
+	if code := runSSA(t, src); code != 3 {
+		t.Fatalf("expected exit 3, got %d", code)
+	}
+}
+
 func TestScalarMemory(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler available")
