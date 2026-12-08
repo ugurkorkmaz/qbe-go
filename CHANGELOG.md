@@ -25,9 +25,10 @@ All notable changes to this project will be documented in this file.
   overlap-safe `rep movsb` blits, fuses integer compare/branch pairs, and
   compares against zero with `test`.
 - AMD64 ABI-generated copies expand to inline non-overlapping moves, and calls
-  with at most one floating-point argument skip memory staging. The corpus
-  `.text` total is now 13,377 B, within 1% of C QBE, with a 0.95x geometric
-  mean.
+  with at most one floating-point argument skip memory staging.
+- AMD64 raises the GPR spill limit from 8 to 9 after the call/ABI changes.
+  The corpus `.text` total is now 13,230 B, slightly smaller than C QBE, with
+  a 0.95x geometric mean.
 
 ## [v0.8.1] - 2026-12-08
 

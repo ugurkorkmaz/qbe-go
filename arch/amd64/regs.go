@@ -77,7 +77,7 @@ func (t *AMD64Target) Registers() arch.RegConfig {
 			RSI, RDI, R8, R9, R10, RBX, R12, R13, R14, R15,
 		},
 		FPRAllocOrder: []int{XMM0, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7},
-		GPRSpillLimit: 8,
+		GPRSpillLimit: 9,
 		FPRSpillLimit: 8,
 		// RBX and R12-R15 are the allocatable callee-saved GPRs. System V
 		// has no callee-saved XMM registers, so float values live across a
