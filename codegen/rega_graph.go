@@ -4,42 +4,9 @@ import (
 	"math/bits"
 	"sort"
 
+	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/util"
-)
-
-// Physical register-file masks. Register IDs below 32 are GPRs; V0 starts at
-// 32, so the upper half of a uint64 names FPRs.
-const (
-	gprFileMask uint64 = 1<<32 - 1
-	fprFileMask uint64 = ^gprFileMask
-
-	// On AAPCS64 the first 19 GPRs and the caller-saved FPRs may be clobbered
-	// by a call or a TLS address lookup.
-	callerSavedMask uint64 = (1<<19 - 1) | (0xff << 32) | (0xffff << 48)
-
-	// A call uses its argument registers implicitly. ABI lowering writes them
-	// with copies, so the register allocator must keep those physical values
-	// live until the call even though the call instruction has no explicit
-	// register operands.
-	callArgMask uint64 = (1<<10 - 1) | (0xff << 32)
-)
-
-var (
-	gprAllocOrder = []int{
-		8, 9, 10, 11, 12, 13,
-		0, 1, 2, 3, 4, 5, 6, 7,
-		19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
-	}
-	fprAllocOrder = []int{
-		48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
-		32, 33, 34, 35, 36, 37, 38, 39,
-		40, 41, 42, 43, 44, 45, 46, 47,
-	}
-	gprAllowedMask = refsMask(gprAllocOrder)
-	fprAllowedMask = refsMask(fprAllocOrder)
-	gprCalleeMask  = uint64(((1 << 10) - 1) << 19)
-	fprCalleeMask  = uint64(((1 << 8) - 1) << 40)
 )
 
 // graphAllocator assigns registers with a global interference graph. Unlike a
@@ -55,8 +22,9 @@ type graphAllocator struct {
 	global    []bool        // value survives a call or TLS lookup
 	prefer    []int         // preferred physical color, usually a copy peer
 	present   []bool        // temp appears in the IR, not a reserved placeholder
-	nodeOf    []int32       // temp ID -> dense graph node, or -1
-	nodeTmp   []uint32      // dense graph node -> temp ID
+	regs      arch.RegConfig
+	nodeOf    []int32  // temp ID -> dense graph node, or -1
+	nodeTmp   []uint32 // dense graph node -> temp ID
 }
 
 // graphGroup is one coalesced coloring node. Membership is tracked separately
@@ -95,6 +63,7 @@ func (ra *RegAllocator) allocateGraph() bool {
 		global:    make([]bool, ra.F.NTmp),
 		prefer:    make([]int, ra.F.NTmp),
 		present:   make([]bool, ra.F.NTmp),
+		regs:      ra.Target.Registers(),
 	}
 	for i := range ga.prefer {
 		ga.prefer[i] = -1
@@ -133,10 +102,6 @@ func regBit(r int) uint64 {
 	return uint64(1) << uint(r)
 }
 
-func isCalleeSavedReg(r int) bool {
-	return (r >= 19 && r <= 28) || (r >= 40 && r <= 47)
-}
-
 // computePhysicalLiveness finds where fixed ABI registers are live and records
 // a conflict with every temporary whose live range overlaps them. Modeled as a
 // normal variable-level liveness problem, a physical register may have several
@@ -152,7 +117,7 @@ func (ga *graphAllocator) computePhysicalLiveness() {
 	gen := make([]uint64, len(blocks))
 	kill := make([]uint64, len(blocks))
 	for i, b := range blocks {
-		gen[i], kill[i] = physicalBlockSets(b)
+		gen[i], kill[i] = physicalBlockSets(b, ga.regs)
 	}
 
 	physIn := make([]uint64, len(blocks))
@@ -213,7 +178,7 @@ func (ga *graphAllocator) computePhysicalLiveness() {
 			// so call clobbers are removed before argument registers are
 			// added back as uses.
 			if ins.Op == ir.Ocall || ins.Op == ir.Otlsaddr {
-				physLive &^= callerSavedMask
+				physLive &^= ga.regs.CallerSaved
 			}
 			if ins.To.Kind == ir.RReg {
 				physLive &^= regBit(int(ins.To.Val))
@@ -224,7 +189,7 @@ func (ga *graphAllocator) computePhysicalLiveness() {
 				}
 			}
 			if ins.Op == ir.Ocall {
-				physLive |= callArgMask
+				physLive |= ga.regs.CallArgs
 			}
 
 			if ins.To.IsTmp() {
@@ -244,7 +209,7 @@ func (ga *graphAllocator) computePhysicalLiveness() {
 // physicalBlockSets computes the usual Gen/Kill sets for ABI registers. A
 // call or TLS lookup kills every caller-saved register after its arguments are
 // read.
-func physicalBlockSets(b *ir.Block) (gen, kill uint64) {
+func physicalBlockSets(b *ir.Block, regs arch.RegConfig) (gen, kill uint64) {
 	noteUse := func(r ir.Ref) {
 		if r.Kind != ir.RReg {
 			return
@@ -270,13 +235,13 @@ func physicalBlockSets(b *ir.Block) (gen, kill uint64) {
 			// Arguments are read before the call clobbers caller-saved
 			// registers.
 			for r := 0; r < 64; r++ {
-				if callArgMask&regBit(r) != 0 {
+				if regs.CallArgs&regBit(r) != 0 {
 					noteUse(ir.PhysicalReg(r))
 				}
 			}
-			kill |= callerSavedMask
+			kill |= regs.CallerSaved
 		} else if ins.Op == ir.Otlsaddr {
-			kill |= callerSavedMask
+			kill |= regs.CallerSaved
 		}
 	}
 	noteUse(b.Jmp.Arg)
@@ -292,9 +257,9 @@ func (ga *graphAllocator) notePhysicalConflict(live *util.BitSet, physLive uint6
 			continue
 		}
 		if ga.f.Temps[t].Cls.IsFloat() {
-			ga.forbidden[t] |= physLive & fprFileMask
+			ga.forbidden[t] |= physLive & ga.regs.FPRMask
 		} else {
-			ga.forbidden[t] |= physLive & gprFileMask
+			ga.forbidden[t] |= physLive & ga.regs.GPRMask
 		}
 	}
 }
@@ -584,19 +549,17 @@ func (ga *graphAllocator) buildGroups(pairs [][2]uint32, coalesce bool) ([]graph
 
 func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, adjWords int) ([]int, bool) {
 	ng := len(groups)
+	gprAllowed := refsMask(ga.regs.GPRAllocOrder)
+	fprAllowed := refsMask(ga.regs.FPRAllocOrder)
 	masks := make([]uint64, ng)
 	degrees := make([]int, ng)
 	for i := range groups {
-		mask := gprAllowedMask
+		mask := gprAllowed
 		if groups[i].cls.IsFloat() {
-			mask = fprAllowedMask
+			mask = fprAllowed
 		}
 		if groups[i].global {
-			if groups[i].cls.IsFloat() {
-				mask &= fprCalleeMask
-			} else {
-				mask &= gprCalleeMask
-			}
+			mask &= ga.regs.CalleeSaved
 		}
 		mask &^= groups[i].forbidden
 		if mask == 0 {
@@ -653,9 +616,9 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 			chosen = p
 		}
 		if chosen == -1 {
-			order := gprAllocOrder
+			order := ga.regs.GPRAllocOrder
 			if groups[best].cls.IsFloat() {
-				order = fprAllocOrder
+				order = ga.regs.FPRAllocOrder
 			}
 			for _, r := range order {
 				if avail&regBit(r) != 0 {
@@ -713,7 +676,7 @@ func (ga *graphAllocator) rewrite(tempColor []int) {
 func (ga *graphAllocator) recordCalleeSaved() {
 	saved := make(map[int]bool)
 	note := func(r ir.Ref) {
-		if r.Kind == ir.RReg && isCalleeSavedReg(int(r.Val)) {
+		if r.Kind == ir.RReg && ga.regs.CalleeSaved&regBit(int(r.Val)) != 0 {
 			saved[int(r.Val)] = true
 		}
 	}
