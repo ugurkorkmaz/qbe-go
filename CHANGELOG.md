@@ -29,6 +29,10 @@ All notable changes to this project will be documented in this file.
 - AMD64 raises the GPR spill limit from 8 to 9 after the call/ABI changes.
   The corpus `.text` total is now 13,230 B, slightly smaller than C QBE, with
   a 0.95x geometric mean.
+- Spilling and physical-conflict scans now walk live bitsets instead of every
+  temporary, and boundary-pressure scratch sets are reused. Compile work on
+  the legacy `_bf99`/`_bfmandel` inputs drops from ~4.8–5.1x C QBE to
+  ~2.0–2.2x.
 
 ## [v0.8.1] - 2026-12-08
 

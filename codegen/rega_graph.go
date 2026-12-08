@@ -258,14 +258,20 @@ func (ga *graphAllocator) notePhysicalConflict(live *util.BitSet, physLive uint6
 	if physLive == 0 {
 		return
 	}
-	for t := uint32(0); t < ga.n; t++ {
-		if !live.Has(t) {
-			continue
-		}
-		if ga.f.Temps[t].Cls.IsFloat() {
-			ga.forbidden[t] |= physLive & ga.regs.FPRMask
-		} else {
-			ga.forbidden[t] |= physLive & ga.regs.GPRMask
+	gprPhys := physLive & ga.regs.GPRMask
+	fprPhys := physLive & ga.regs.FPRMask
+	for wi, word := range live.Words {
+		for word != 0 {
+			bit := bits.TrailingZeros64(word)
+			t := uint32(wi*64 + bit)
+			if t < ga.n {
+				if ga.f.Temps[t].Cls.IsFloat() {
+					ga.forbidden[t] |= fprPhys
+				} else {
+					ga.forbidden[t] |= gprPhys
+				}
+			}
+			word &^= uint64(1) << uint(bit)
 		}
 	}
 }

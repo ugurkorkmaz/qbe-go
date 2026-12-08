@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"math/bits"
 	"sort"
 
 	"github.com/ugurkorkmaz/qbe-go/analysis"
@@ -411,24 +412,18 @@ func rewriteSpills(f *ir.Function, gprCap, fprCap int) {
 }
 
 func spillBoundaryPressure(f *ir.Function, masks [2]util.BitSet, limits [2]int) {
+	var in, out = util.NewBitSet(f.NTmp), util.NewBitSet(f.NTmp)
 	for _, b := range f.Blocks {
 		for m := range masks {
-			in := util.NewBitSet(f.NTmp)
 			in.Copy(b.In)
 			in.Intersect(masks[m])
-
-			out := util.NewBitSet(f.NTmp)
 			out.Copy(b.Out)
 			out.Intersect(masks[m])
 
 			// Values already spilled, for example because they cross a call,
 			// do not consume the block-boundary register budget.
-			for t := uint32(0); t < f.NTmp; t++ {
-				if f.Temps[t].Slot != -1 {
-					in.Clear(t)
-					out.Clear(t)
-				}
-			}
+			clearSpilled(f, &in)
+			clearSpilled(f, &out)
 			out.Diff(in)
 
 			// In and Out are live at opposite ends of the block, not at the
@@ -444,42 +439,59 @@ func spillBoundaryPressure(f *ir.Function, masks [2]util.BitSet, limits [2]int) 
 			if excess <= 0 {
 				continue
 			}
-			for t := uint32(0); t < f.NTmp && excess > 0; t++ {
-				if !out.Has(t) {
-					continue
+			for wi, word := range out.Words {
+				for word != 0 && excess > 0 {
+					bit := bits.TrailingZeros64(word)
+					t := uint32(wi*64 + bit)
+					if t < f.NTmp {
+						if f.Temps[t].Slot == -1 {
+							f.Temps[t].Slot = 0
+						}
+						excess--
+					}
+					word &^= uint64(1) << uint(bit)
 				}
-				if f.Temps[t].Slot == -1 {
-					f.Temps[t].Slot = 0
-				}
-				out.Clear(t)
-				excess--
 			}
 		}
 	}
 }
 
-func limit(f *ir.Function, live, mask util.BitSet, k int) {
-	for t := uint32(0); t < f.NTmp; t++ {
-		if f.Temps[t].Slot != -1 {
-			live.Clear(t)
+func clearSpilled(f *ir.Function, set *util.BitSet) {
+	for wi, word := range set.Words {
+		for word != 0 {
+			bit := bits.TrailingZeros64(word)
+			t := uint32(wi*64 + bit)
+			if t < f.NTmp && f.Temps[t].Slot != -1 {
+				set.Words[wi] &^= uint64(1) << uint(bit)
+			}
+			word &^= uint64(1) << uint(bit)
 		}
 	}
+}
 
-	inMask := util.NewBitSet(f.NTmp)
-	inMask.Copy(live)
-	inMask.Intersect(mask)
-
-	count := inMask.Count()
+func limit(f *ir.Function, live, mask util.BitSet, k int) {
+	var candidates []uint32
+	count := uint32(0)
+	for wi, word := range live.Words {
+		for word != 0 {
+			bit := bits.TrailingZeros64(word)
+			t := uint32(wi*64 + bit)
+			maskBit := uint64(1) << uint(bit)
+			if t < f.NTmp {
+				if f.Temps[t].Slot != -1 {
+					live.Words[wi] &^= maskBit
+				} else if wi < len(mask.Words) && mask.Words[wi]&maskBit != 0 {
+					count++
+					candidates = append(candidates, t)
+				}
+			}
+			word &^= maskBit
+		}
+	}
 	if count <= uint32(k) {
 		return
 	}
 
-	var candidates []uint32
-	for t := uint32(0); t < f.NTmp; t++ {
-		if inMask.Has(t) {
-			candidates = append(candidates, t)
-		}
-	}
 	sort.Slice(candidates, func(i, j int) bool {
 		return f.Temps[candidates[i]].Cost < f.Temps[candidates[j]].Cost
 	})
@@ -488,8 +500,6 @@ func limit(f *ir.Function, live, mask util.BitSet, k int) {
 	for i := uint32(0); i < toSpill; i++ {
 		t := candidates[i]
 		live.Clear(t)
-		if f.Temps[t].Slot == -1 {
-			f.Temps[t].Slot = 0
-		}
+		f.Temps[t].Slot = 0
 	}
 }
