@@ -17,6 +17,8 @@ All notable changes to this project will be documented in this file.
 - The semantic, differential, ABI, regalloc, and frontend integration suites
   now run on Linux ARM64 as well as macOS.
 - Pipeline fuzzing exercises both Mach-O and ELF emission targets.
+- `scripts/compare-qbe-runtime.sh` for output-checked execution-time
+  comparisons against C QBE.
 
 ### Changed
 
@@ -39,6 +41,10 @@ All notable changes to this project will be documented in this file.
   strings instead of decoding UTF-8 for every character.
 - The ARM64 harness selects `arm64_apple` on macOS and Linux ELF/AAPCS64
   elsewhere, and the runtime corpus now runs on Linux ARM64.
+- Phi-free non-SSA input with cross-block redefinitions now goes through full
+  SSA construction instead of being treated as one value.
+- The object-size comparison script now reports ELF `.text` sizes on Linux as
+  well as Mach-O `__TEXT,__text` sizes on macOS.
 
 ### Fixed
 

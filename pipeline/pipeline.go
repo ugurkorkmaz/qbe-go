@@ -87,7 +87,16 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 	if !ssa {
 		opt.SplitBlockLocalDefs(f)
 		ssa = analysis.IsSSA(f)
-		debugStage(opts, "split definitions", f)
+		if !ssa && !hasPhis(f) {
+			// Cross-block redefinitions cannot be fixed by block-local
+			// splitting. With no pre-existing phis, full SSA construction
+			// is safe and avoids treating multiple definitions as one
+			// value. Inputs that already contain phis keep the legacy
+			// partial-SSA path.
+			analysis.SSA(f)
+			ssa = true
+		}
+		debugStage(opts, "SSA construction", f)
 	}
 	if err := verify("prepare", f, ssa, opts); err != nil {
 		return err
@@ -184,6 +193,17 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 	}
 	debugStage(opts, "post-allocation CFG simplification", f)
 	return nil
+}
+
+// hasPhis reports whether the function already contains phi nodes. Full SSA
+// construction is currently only applied to phi-free non-SSA input.
+func hasPhis(f *ir.Function) bool {
+	for _, b := range f.Blocks {
+		if len(b.Phis) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func debugStage(opts Options, stage string, f *ir.Function) {

@@ -11,7 +11,11 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 cc=${CC:-cc}
 qbe=${QBE:-$(command -v qbe || true)}
-target=${QBE_TARGET:-arm64_apple}
+case $(uname -s) in
+Darwin) default_target=arm64_apple ;;
+*) default_target=arm64 ;;
+esac
+target=${QBE_TARGET:-$default_target}
 
 if [ -z "$qbe" ] || [ ! -x "$qbe" ]; then
 	echo "qbe reference binary not found; set QBE=/path/to/qbe" >&2
@@ -23,9 +27,15 @@ echo "==> building qbe-go"
 
 text_size() {
 	obj=$1
-	# Apple otool/size prints a decimal size for __TEXT,__text.
-	size -m "$obj" 2>/dev/null |
-		awk '/__TEXT, __text/ { print $NF; exit }'
+	if [ "$(uname -s)" = Darwin ]; then
+		# Apple otool/size prints a decimal size for __TEXT,__text.
+		size -m "$obj" 2>/dev/null |
+			awk '/__TEXT, __text/ { print $NF; exit }'
+	else
+		# GNU size -A prints Name Size Addr; .text is the first row.
+		size -A "$obj" 2>/dev/null |
+			awk '$1 == ".text" { print $2; exit }'
+	fi
 }
 
 workloads="sum mandel collatz spill1 tls strspn load2 load3 ldbits ifc queen vararg2"
@@ -52,4 +62,8 @@ done
 
 echo
 echo "Positive delta means QBE-Go is larger; negative means it is smaller."
-echo "Sizes are decimal bytes from the object's __TEXT,__text section."
+if [ "$(uname -s)" = Darwin ]; then
+	echo "Sizes are decimal bytes from the object's __TEXT,__text section."
+else
+	echo "Sizes are decimal bytes from the object's .text section."
+fi
