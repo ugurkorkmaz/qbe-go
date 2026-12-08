@@ -65,6 +65,8 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 		t.emitVaarg(ins, f)
 	case ir.Oblit:
 		t.emitBlit(ins, f)
+	case ir.Oblitn:
+		t.emitBlitForward(ins, f)
 	case ir.Otlsaddr:
 		t.emitTlsAddr(ins, f)
 	case ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
@@ -732,6 +734,54 @@ func (t *AMD64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), ".Lblit_done_%d:\n", id)
 	for _, reg := range []string{"%rdx", "%rcx", "%rdi", "%rsi"} {
 		fmt.Fprintf(t.w(), "\tpopq %s\n", reg)
+	}
+}
+
+// emitBlitForward copies a constant-size, non-overlapping ABI blit with
+// inline word moves. Large copies fall back to the overlap-safe sequence.
+func (t *AMD64Target) emitBlitForward(ins ir.Instruction, f *ir.Function) {
+	n, ok := t.constInt(ins.Arg[2], f)
+	if !ok || n < 0 {
+		t.emitBlit(ins, f)
+		return
+	}
+	if n == 0 {
+		return
+	}
+	if n > 64 {
+		t.emitBlit(ins, f)
+		return
+	}
+	src := t.intRegOperand(ins.Arg[0], ir.Kl, f, scratchGPR)
+	dst := t.intRegOperand(ins.Arg[1], ir.Kl, f, scratchGPR2)
+	if src != scratchGPR {
+		fmt.Fprintf(t.w(), "\tmovq %s, %s\n", src, scratchGPR)
+	}
+	if dst != scratchGPR2 {
+		fmt.Fprintf(t.w(), "\tmovq %s, %s\n", dst, scratchGPR2)
+	}
+	off := int64(0)
+	for n-off >= 8 {
+		fmt.Fprintf(t.w(), "\tmovq %d(%s), %%rdx\n", off, scratchGPR)
+		fmt.Fprintf(t.w(), "\tmovq %%rdx, %d(%s)\n", off, scratchGPR2)
+		off += 8
+	}
+	rem := n - off
+	if rem >= 4 {
+		fmt.Fprintf(t.w(), "\tmovl %d(%s), %%edx\n", off, scratchGPR)
+		fmt.Fprintf(t.w(), "\tmovl %%edx, %d(%s)\n", off, scratchGPR2)
+		off += 4
+		rem -= 4
+	}
+	if rem >= 2 {
+		fmt.Fprintf(t.w(), "\tmovw %d(%s), %%dx\n", off, scratchGPR)
+		fmt.Fprintf(t.w(), "\tmovw %%dx, %d(%s)\n", off, scratchGPR2)
+		off += 2
+		rem -= 2
+	}
+	if rem == 1 {
+		fmt.Fprintf(t.w(), "\tmovb %d(%s), %%dl\n", off, scratchGPR)
+		fmt.Fprintf(t.w(), "\tmovb %%dl, %d(%s)\n", off, scratchGPR2)
 	}
 }
 

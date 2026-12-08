@@ -23,8 +23,11 @@ All notable changes to this project will be documented in this file.
 - AMD64 now pools floating-point constants, omits frame setup for leaf
   functions, folds scaled address arithmetic into `leaq`, uses compact
   overlap-safe `rep movsb` blits, fuses integer compare/branch pairs, and
-  compares against zero with `test`. The corpus `.text` total drops to
-  14,223 B and the geometric mean reaches parity with C QBE.
+  compares against zero with `test`.
+- AMD64 ABI-generated copies expand to inline non-overlapping moves, and calls
+  with at most one floating-point argument skip memory staging. The corpus
+  `.text` total is now 13,377 B, within 1% of C QBE, with a 0.95x geometric
+  mean.
 
 ## [v0.8.1] - 2026-12-08
 
