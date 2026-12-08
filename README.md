@@ -879,11 +879,12 @@ the assets to the GitHub release. Release builds inject the tag into
 
 ### Continuous integration
 
-The workflow in `.github/workflows/ci.yml` runs five jobs:
+The workflow in `.github/workflows/ci.yml` runs on pull requests and manual
+dispatch, not on post-merge `main` pushes. Main uses a ruleset that requires a
+pull request and all five checks before merge:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
-  a benchmark smoke run, and the opt-in runtime suites. Runs on pull requests
-  and manual dispatch, not on post-merge `main` pushes.
+  a benchmark smoke run, and the opt-in runtime suites.
 - **Linux build:** `go vet` and the platform-independent test suite, catching
   cross-platform build regressions without executing ARM64 binaries.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,

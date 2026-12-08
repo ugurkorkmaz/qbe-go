@@ -1,8 +1,7 @@
 name: CI
 
+# Pull requests are the validation gate. Merging to main does not re-run CI.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -18,10 +17,6 @@ concurrency:
 jobs:
   macos-arm64:
     name: Test (macOS arm64)
-    # GitHub-hosted macOS arm64 capacity is limited. The same commit was
-    # already tested on its PR, so the post-merge push does not compete for a
-    # second runner. workflow_dispatch keeps a manual full run available.
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
