@@ -2,7 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.15.0] - 2026-12-09
+
+This minor release completes the public API audit for v1.0. Every export in the
+supported public packages is documented, target internals are no longer public,
+and a test now enforces documentation. The exported surface was cleaned up
+before the v1.0 freeze.
 
 ### Changed
 
@@ -14,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - Unexported target-internal ARM64/AMD64 state (`CurrentGlobals`, pending
   comparison state) and ARM64 ABI classification constants that were never
   usable outside the target.
+- Documented the recommended embedding entry points in `docs/stability.md`.
 
 ### Removed
 
