@@ -28,7 +28,7 @@ if ! command -v "$python" >/dev/null 2>&1; then
 fi
 
 echo "==> building qbe-go"
-(cd "$root" && go build -o "$tmp/qbe-go" .)
+(cd "$root" && go build -o "$tmp/qbe-go" ./cmd/qbe-go)
 
 echo "==> benchmarking (median wall time, ms)"
 "$python" - "$tmp/qbe-go" "$qbe" "$root" "$tmp" "$target" "$iters" <<'PY'
