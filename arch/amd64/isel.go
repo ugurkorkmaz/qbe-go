@@ -53,10 +53,10 @@ func (t *AMD64Target) floatOperand(r ir.Ref, cls ir.Class, f *ir.Function, scrat
 			return t.formatRef(r, cls, f)
 		}
 	case ir.RCon:
-		t.loadFloatConst(f.Constants[r.Val].Val, cls, scratch)
+		t.loadFloatConst(f.Constants[r.Val].Val, cls, scratch, f)
 		return scratch
 	case ir.RInt:
-		t.loadFloatConst(uint64(int32(r.Val)), cls, scratch)
+		t.loadFloatConst(uint64(int32(r.Val)), cls, scratch, f)
 		return scratch
 	}
 	t.fail("amd64: expected a floating-point register, got %v", r.Kind)
@@ -83,14 +83,36 @@ func reg32(name string) string {
 	return name
 }
 
-func (t *AMD64Target) loadFloatConst(val uint64, cls ir.Class, scratch string) {
-	if cls == ir.Ks {
-		fmt.Fprintf(t.w(), "\tmovl $%d, %%r11d\n", uint32(val))
-		fmt.Fprintf(t.w(), "\tmovd %%r11d, %s\n", scratch)
+func (t *AMD64Target) loadFloatConst(val uint64, cls ir.Class, scratch string, f *ir.Function) {
+	if val == 0 {
+		if cls == ir.Ks {
+			fmt.Fprintf(t.w(), "\txorps %s, %s\n", scratch, scratch)
+		} else {
+			fmt.Fprintf(t.w(), "\txorpd %s, %s\n", scratch, scratch)
+		}
 		return
 	}
-	fmt.Fprintf(t.w(), "\tmovabsq $%d, %%r11\n", val)
-	fmt.Fprintf(t.w(), "\tmovq %%r11, %s\n", scratch)
+	label := t.floatConstLabel(val, cls, f)
+	if cls == ir.Ks {
+		fmt.Fprintf(t.w(), "\tmovss %s(%%rip), %s\n", label, scratch)
+		return
+	}
+	fmt.Fprintf(t.w(), "\tmovsd %s(%%rip), %s\n", label, scratch)
+}
+
+func (t *AMD64Target) floatConstLabel(val uint64, cls ir.Class, f *ir.Function) string {
+	if t.fpConsts == nil {
+		t.fpConsts = make(map[fpConstKey]string)
+	}
+	key := fpConstKey{val: val, cls: cls}
+	if label, ok := t.fpConsts[key]; ok {
+		return label
+	}
+	label := fmt.Sprintf(".L%s_fp%d", f.Name, t.fpSeq)
+	t.fpSeq++
+	t.fpConsts[key] = label
+	t.fpOrder = append(t.fpOrder, fpConst{label: label, val: val, cls: cls})
+	return label
 }
 
 func (t *AMD64Target) reg(r ir.Ref, cls ir.Class, f *ir.Function) string {
