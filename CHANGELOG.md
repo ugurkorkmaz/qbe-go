@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Scalar Linux/System V AMD64 target spike (`-t amd64`): integer/float
+  operations, memory, branches, direct calls, and basic runtime tests.
+
 ### Changed
 
 - Register allocation and spilling now obtain register-file masks, allocation

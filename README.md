@@ -79,6 +79,7 @@ approachable:
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Secondary target** | `linux/arm64`, target name `arm64` (ELF/AAPCS64) |
+| **Experimental target** | `linux/amd64`, scalar System V subset (`amd64`) |
 | **Input** | QBE `.ssa` text or the Go builder API |
 | **Output** | ARM64 assembly (Mach-O on Apple, ELF on Linux) |
 | **Dependencies** | Go standard library only |
@@ -95,7 +96,7 @@ The primary supported path is Apple ARM64; Linux ARM64 uses the same backend wit
 |---|---|---|
 | macOS on Apple Silicon | `arm64_apple` | **Primary target.** Compiled, assembled, and runtime-tested. |
 | Linux on ARM64 | `arm64` | ELF/AAPCS64 target. Compiled, assembled, and runtime-tested on `ubuntu-24.04-arm`. |
-| AMD64 | — | `arch/amd64` is a stub. |
+| Linux on x86_64 | `amd64` | Scalar System V spike. Basic integer/control-flow/memory/call tests pass; full QBE coverage is future work. |
 | Other architectures | — | Not implemented. |
 
 The backend covers:
@@ -259,6 +260,9 @@ Examples:
 
 # Emit ELF/AAPCS64 assembly for Linux ARM64.
 ./qbe-go -t arm64 -o out.s input.ssa
+
+# Emit System V assembly for Linux x86_64 (scalar spike).
+./qbe-go -t amd64 -o out.s input.ssa
 ```
 
 Flags must appear before the input path, following Go's standard `flag`
@@ -415,8 +419,8 @@ correctly.
 - Linux ARM64 now runs the upstream corpus and the semantic, differential,
   ABI, regalloc, and frontend integration suites. macOS remains the primary,
   most battle-tested target.
-- All non-ARM64 targets are not continuously tested. `arch/amd64` is only a
-  stub.
+- Linux x86_64 has a scalar System V spike; other non-ARM64 targets are not
+  implemented.
 
 ---
 
@@ -885,8 +889,8 @@ pull request and all five checks before merge:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   a benchmark smoke run, and the opt-in runtime suites.
-- **Linux build:** `go vet` and the platform-independent test suite, catching
-  cross-platform build regressions without executing ARM64 binaries.
+- **Linux build:** `go vet`, the platform-independent suite, and scalar AMD64
+  compile/assemble/runtime tests on x86_64.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
   regalloc, frontend, and runtime suites on native ARM64 hardware.
 - **Fuzz smoke:** short parser and pipeline fuzzing runs against both Mach-O
@@ -1025,7 +1029,7 @@ temporaries that actually occur in the IR.
 | `codegen/` | Spilling and register allocation. |
 | `arch/` | Target interface and architecture implementations. |
 | `arch/arm64/` | ARM64 lowering, AAPCS64 ABI, peepholes, and assembly emission. |
-| `arch/amd64/` | Stub for a future AMD64 backend. |
+| `arch/amd64/` | Scalar Linux/System V AMD64 target spike. |
 | `test/` | Upstream-derived `.ssa` corpus and safe test harness. |
 | `test/harness/` | Shared compile/assemble/run support for integration tests. |
 | `test/semantic/` | Deterministic random programs with an expected-result oracle. |
@@ -1071,7 +1075,9 @@ users can replace any stage while keeping the rest of the pipeline intact.
 - **Linux ARM64 is newly validated.** macOS remains the primary, most
   battle-tested target. Linux coverage focuses on the curated QBE corpus;
   PIE/shared-library edge cases and distro/toolchain combinations are narrower.
-- **No AMD64 backend.** `arch/amd64` is a placeholder.
+- **AMD64 is a scalar spike.** Linux/System V integer, memory, branch, and
+  direct-call paths are covered by basic tests; aggregates, variadics, TLS,
+  dynamic allocation, and full QBE coverage are not implemented yet.
 - **Conservative alias roots.** GVN is offset- and width-sensitive within a
   root, but does not yet have full points-to analysis. Store forwarding and DSE
   are block-local.
@@ -1091,7 +1097,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
   elimination.
 - More aggressive conditional constant propagation and loop optimizations.
 - Further register-allocation and copy-coalescing tuning.
-- An AMD64 backend implementing `arch.Target`.
+- Complete the AMD64 backend: aggregates, variadics, TLS, dynamic allocation,
+  and the full upstream corpus.
 - More upstream QBE tests and cross-target CI.
 
 ---
@@ -1144,7 +1151,7 @@ go test ./bench -bench . -benchmem -count=3
 |---|---|---|
 | Implementation language | C99 | Go |
 | Input | `.ssa` text | `.ssa` text + Builder API |
-| Output targets | AMD64, ARM64, RISC-V | ARM64 Apple (`arm64_apple`) and ARM64 Linux/ELF (`arm64`) |
+| Output targets | AMD64, ARM64, RISC-V | ARM64 Apple/Linux; scalar Linux AMD64 spike |
 | Dependencies | libc | Go standard library |
 | Aggregate ABI | Full | AAPCS64 aggregates, HFAs, large values, `sret` |
 | Variadic functions | Full | Calls and definitions (`vastart`/`vaarg`) |
@@ -1189,8 +1196,9 @@ assemble/link generated assembly and to run the integration tests.
 ### Can I use it on Linux or Windows?
 
 Yes for Linux on ARM64: use `-t arm64` to emit ELF/AAPCS64 assembly, and run
-the integration suite on an ARM64 Linux host. Windows and non-ARM64 targets
-are not implemented.
+the integration suite on an ARM64 Linux host. Linux x86_64 has an experimental
+scalar `amd64` spike (`-t amd64`); it is not yet a full QBE backend. Windows and
+other targets are not implemented.
 
 ### Can I use QBE-Go as a library?
 
@@ -1210,7 +1218,7 @@ field-sensitive points-to analysis.
 
 Implement the `arch.Target` interface and wire it into `main.go`. The interface
 covers register configuration (`Registers`), register naming, ABI lowering,
-function emission, and data emission. `arch/amd64` is a starting stub.
+function emission, and data emission. `arch/amd64` is a scalar spike.
 
 ### Why are runtime tests opt-in?
 

@@ -1,0 +1,113 @@
+//go:build linux && amd64
+
+package amd64_test
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
+	"github.com/ugurkorkmaz/qbe-go/pipeline"
+)
+
+func runSSA(t *testing.T, src string) int {
+	t.Helper()
+	var asm bytes.Buffer
+	target := &amd64.AMD64Target{Out: &asm}
+	if err := pipeline.CompileSSA([]byte(src), target); err != nil {
+		t.Fatalf("compile: %v\n%s", err, asm.String())
+	}
+	dir := t.TempDir()
+	asmPath := filepath.Join(dir, "out.s")
+	exePath := filepath.Join(dir, "out")
+	if err := os.WriteFile(asmPath, asm.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cc", "-o", exePath, asmPath).CombinedOutput(); err != nil {
+		t.Fatalf("assemble/link: %v\n%s\n%s", err, out, asm.String())
+	}
+	cmd := exec.Command(exePath)
+	if err := cmd.Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			return exit.ExitCode()
+		}
+		t.Fatal(err)
+	}
+	return 0
+}
+
+func TestScalarConstant(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `export function w $main() {
+@start
+	%x =w add 1, 2
+	ret %x
+}
+`
+	if code := runSSA(t, src); code != 3 {
+		t.Fatalf("expected exit 3, got %d", code)
+	}
+}
+
+func TestScalarCall(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `function w $add(w %a, w %b) {
+@start
+	%r =w add %a, %b
+	ret %r
+}
+export function w $main() {
+@start
+	%r =w call $add(w 2, w 3)
+	ret %r
+}
+`
+	if code := runSSA(t, src); code != 5 {
+		t.Fatalf("expected exit 5, got %d", code)
+	}
+}
+
+func TestScalarLoop(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `export function w $main() {
+@start
+	%i =w add 1, 1
+	jmp @loop
+@loop
+	%i =w add %i, 1
+	%c =w csltw %i, 5
+	jnz %c, @loop, @done
+@done
+	ret %i
+}
+`
+	if code := runSSA(t, src); code != 5 {
+		t.Fatalf("expected exit 5, got %d", code)
+	}
+}
+
+func TestScalarMemory(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `export function w $main() {
+@start
+	%p =l alloc8 8
+	storew 7, %p
+	%v =w load %p
+	ret %v
+}
+`
+	if code := runSSA(t, src); code != 7 {
+		t.Fatalf("expected exit 7, got %d", code)
+	}
+}

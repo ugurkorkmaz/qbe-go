@@ -111,6 +111,8 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.mod
+      - name: Verify C toolchain
+        run: cc --version
       - name: Vet
         run: go vet ./...
       - name: Tests
