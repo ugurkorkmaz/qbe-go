@@ -9,9 +9,19 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build and publish darwin/arm64
-    runs-on: macos-15
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+            runner: macos-15
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -19,29 +29,55 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.mod
-      - name: Verify arm64 toolchain
-        run: test "$(go env GOARCH)" = "arm64"
+      - name: Verify native toolchain
+        run: test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.goos }}/${{ matrix.goarch }}"
       - name: Build release archive
         env:
           TAG: ${{ github.ref_name }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
-          dir="qbe-go-${TAG}-darwin-arm64"
-          rm -rf "$dir" dist
-          mkdir -p "$dir" dist
+          dir="qbe-go-${TAG}-${GOOS}-${GOARCH}"
+          rm -rf "$dir"
+          mkdir -p "$dir"
           go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o "$dir/qbe-go" .
           cp README.md LICENSE CHANGELOG.md "$dir/"
-          tar -czf "dist/${dir}.tar.gz" "$dir"
-          (cd dist && shasum -a 256 "${dir}.tar.gz" > SHA256SUMS)
+          tar -czf "${dir}.tar.gz" "$dir"
+          "./$dir/qbe-go" -version
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbe-go-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: qbe-go-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
       - name: Publish assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          artifacts=dist/*.tar.gz
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
+            gh release upload "$TAG" $artifacts dist/SHA256SUMS --clobber
           else
-            gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
+            gh release create "$TAG" $artifacts dist/SHA256SUMS \
               --title "QBE-Go $TAG" --generate-notes
           fi

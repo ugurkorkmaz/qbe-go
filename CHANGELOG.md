@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.7.0] - 2026-12-08
+
+This release adds a validated Linux ARM64 ELF/AAPCS64 target, cuts compile-time
+allocation churn, and makes C QBE comparisons reproducible. It also fixes
+CFG/SSA and emitter bugs found by the expanded Linux and runtime test surface.
 
 ### Added
 
@@ -19,6 +23,8 @@ All notable changes to this project will be documented in this file.
 - Pipeline fuzzing exercises both Mach-O and ELF emission targets.
 - `scripts/compare-qbe-runtime.sh` for output-checked execution-time
   comparisons against C QBE.
+- Linux arm64 release archives alongside darwin/arm64, with a combined
+  `SHA256SUMS` file.
 
 ### Changed
 
