@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- QBE 1.3 linkage support: `section` directives with flags and `export`,
+  `dbgfile`, `dbgloc`, and signed/unsigned sub-word ABI classes.
+- `test/harec`: opt-in Hare integration suite. It compiles real Hare source
+  with harec, runs the QBE through QBE-Go, links a C driver, and executes the
+  result. CI builds pinned harec on Linux AMD64 and ARM64.
+
 ## [v0.11.0] - 2026-12-08
 
 This release adds end-to-end cproc integration and the QBE compatibility work it

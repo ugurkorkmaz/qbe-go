@@ -3,6 +3,7 @@ package arm64
 import (
 	"fmt"
 
+	"github.com/ugurkorkmaz/qbe-go/internal/asmfmt"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -51,7 +52,7 @@ func (t *ARM64Target) emitMachOData(d *ir.Data) {
 		fmt.Fprintf(t.w(), "\t.quad 0\n")
 		fmt.Fprintf(t.w(), "\t.quad %s%s$tlv$init\n", pfx, d.Label)
 		fmt.Fprintf(t.w(), ".section __DATA,__thread_data,thread_local_regular\n")
-		fmt.Fprintf(t.w(), ".p2align 3\n")
+		fmt.Fprintf(t.w(), "%s\n", asmfmt.Align(d.Align))
 		fmt.Fprintf(t.w(), "%s%s$tlv$init:\n", pfx, d.Label)
 		t.emitDataItems(d.Items, pfx)
 		return
@@ -61,7 +62,7 @@ func (t *ARM64Target) emitMachOData(d *ir.Data) {
 	if d.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
 	}
-	fmt.Fprintf(t.w(), ".p2align 3\n")
+	fmt.Fprintf(t.w(), "%s\n", asmfmt.Align(d.Align))
 	fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
 	t.emitDataItems(d.Items, pfx)
 }

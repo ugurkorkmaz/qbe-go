@@ -17,10 +17,13 @@ type DataItem struct {
 
 // Data is a global data object such as a string or a global array.
 type Data struct {
-	Label    string
-	Exported bool
-	Thread   bool // emit as thread-local storage (Mach-O TLS on Apple)
-	Items    []DataItem
+	Label        string
+	Exported     bool
+	Thread       bool // emit as thread-local storage (Mach-O TLS on Apple)
+	Section      string
+	SectionFlags string
+	Align        uint64 // required byte alignment, or zero for the QBE default
+	Items        []DataItem
 }
 
 // Program is a convenience container for a whole compilation unit.

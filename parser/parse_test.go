@@ -3,6 +3,7 @@ package parser_test
 import (
 	"testing"
 
+	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/parser"
 )
 
@@ -146,5 +147,41 @@ export function $"g"() {
 	}
 	if !x.Items[6].IsString || x.Items[6].String != "a\n\x00" {
 		t.Fatalf("string item = %+v", x.Items[6])
+	}
+}
+
+func TestParseHarecStyleInput(t *testing.T) {
+	input := `
+dbgfile "/tmp/functions.ha"
+section ".text.add_u8" "ax" export
+function ub $add_u8(w %a, w %b) {
+@start
+	dbgloc 12, 7
+	ret %a
+}
+section ".data.strings"
+data $message = align 16 { b "hare", b 0 }
+`
+	p := parser.NewParser(input)
+	funcs := p.Parse()
+	if err := p.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(funcs) != 1 {
+		t.Fatalf("expected 1 function, got %d", len(funcs))
+	}
+	f := funcs[0]
+	if f.Name != "add_u8" || !f.Exported {
+		t.Fatalf("function %q exported=%v", f.Name, f.Exported)
+	}
+	if f.Section != ".text.add_u8" || f.SectionFlags != "ax" {
+		t.Fatalf("section=%q flags=%q", f.Section, f.SectionFlags)
+	}
+	if f.RetCls != ir.Kw {
+		t.Fatalf("sub-word return class = %v, want Kw", f.RetCls)
+	}
+	data := p.GetData()
+	if len(data) != 1 || data[0].Section != ".data.strings" || data[0].Align != 16 {
+		t.Fatalf("unexpected data: %+v", data)
 	}
 }
