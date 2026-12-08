@@ -355,8 +355,9 @@ The order matters:
   SSA values and phis.
 - Use `analysis.SSA` for IR built manually through `builder.Builder`.
 - Non-SSA input first gets block-local repeated definitions split into fresh
-  names. Cross-block non-SSA values are left untouched and skip the
-  SSA-dependent memory passes.
+  names. Phi-free input that still has cross-block redefinitions is converted
+  with full SSA construction. Input that already contains phis keeps the
+  partial path and skips the SSA-dependent memory passes.
 - Blit lowering and constant-memory folding run before GVN so the resulting
   loads/stores can participate in normal value numbering.
 - Run `CopyProp` **before** `PhiElim`; phi elimination creates parallel copies
@@ -911,7 +912,8 @@ QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-object-size.sh
 
 The script builds the current QBE-Go tree, compiles a stable workload set with
 both backends, assembles each result with `cc -c`, and reports decimal
-`__TEXT,__text` byte sizes. Positive deltas mean QBE-Go is larger.
+`.text` byte sizes. On macOS this is `__TEXT,__text`; on Linux it is the ELF
+`.text` section. Positive deltas mean QBE-Go is larger.
 
 Compare compile time against the same reference:
 
@@ -921,7 +923,20 @@ QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-compile-time.sh
 
 The script reports median total process wall time and, where the signal is
 above timing noise, compile work after subtracting the empty-function startup
-floor. It also includes the large BF-generated SSA fixtures in `test/`.
+floor. The large `test/_bf99.ssa` and `test/_bfmandel.ssa` fixtures are legacy
+non-SSA inputs; they exercise full SSA construction and are therefore slower
+to compile than valid SSA workloads.
+
+Compare generated-code runtime and output against C QBE:
+
+```sh
+QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-runtime.sh
+```
+
+The script compiles selected workloads with both backends, links them with
+`cc`, verifies that stdout and exit status match, and reports median execution
+times. It covers `queen`, `mandel`, `collatz`, variadic calls, TLS, and the
+large BF fixtures.
 
 ---
 
@@ -1014,7 +1029,7 @@ temporaries that actually occur in the IR.
 | `test/abi/` | Generated register/stack/mixed-class ABI conformance tests. |
 | `test/frontends/` | Test-only language frontends and their shared harness. |
 | `examples/` | Small demo inputs such as the one-command hello program. |
-| `scripts/` | Demo and C QBE object-size comparison helpers. |
+| `scripts/` | Demo and C QBE object-size, compile-time, and runtime comparison helpers. |
 | `bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |
 
@@ -1142,6 +1157,10 @@ or beat C QBE for many tests, including `mandel` (336 B vs 352 B), `strspn`
 (80 B vs 188 B). The largest remaining sample gaps are now control-flow/shape
 differences: `queen` is 904 B vs 876 B and `spill1` is 324 B vs 296 B. Variadic
 code is also competitive: `vararg2` is 2556 B vs 2596 B.
+
+On Linux ARM64, ELF `.text` sizes are similarly close: `load2` is 80 B vs
+188 B, `load3` is 112 B vs 148 B, and `vararg2` is 5,284 B vs 5,536 B. `tls`
+is 512 B vs 448 B because QBE-Go emits the ELF initial-exec sequence.
 
 ---
 

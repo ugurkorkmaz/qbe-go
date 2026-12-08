@@ -119,4 +119,5 @@ if work_rows:
 
 print("Ratios are QBE-Go / C QBE; below 1.00x means QBE-Go is faster.")
 print("Small files are startup-dominated; the compile-work table filters them out.")
+print("_bf99 and _bfmandel are legacy non-SSA inputs; QBE-Go constructs SSA first.")
 PY
