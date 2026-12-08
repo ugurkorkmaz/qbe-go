@@ -189,6 +189,9 @@ func readInput(path string, stdin io.Reader) ([]byte, error) {
 }
 
 func writeFileAtomic(path string, data []byte) error {
+	if path == os.DevNull {
+		return nil
+	}
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
 	f, err := os.CreateTemp(dir, "."+base+".tmp-*")

@@ -22,11 +22,12 @@ func DCE(f *ir.Function) {
 		// live-out sets before deciding whether a definition is dead.
 		analysis.Liveness(f)
 		changed = false
+		live := util.NewBitSet(f.NTmp)
 		for _, b := range f.Blocks {
 			// Start with LiveOut set (from Liveness analysis)
 			// Note: Ideally, we should re-run Liveness analysis if global liveness changed.
 			// However, simple local checking with convergence is often sufficient for local DCE.
-			live := util.NewBitSet(f.NTmp)
+			live.Reset()
 			live.Copy(b.Out)
 
 			// Jumps use value

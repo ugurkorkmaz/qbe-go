@@ -151,8 +151,9 @@ func (ga *graphAllocator) computePhysicalLiveness() {
 		}
 	}
 
+	live := util.NewBitSet(ga.n)
 	for bi, b := range blocks {
-		live := util.NewBitSet(ga.n)
+		live.Reset()
 		live.Copy(b.Out)
 		if b.Jmp.Arg.IsTmp() {
 			live.Set(b.Jmp.Arg.Val)
@@ -317,13 +318,19 @@ func (ga *graphAllocator) markPresent() {
 // cover values that are live together without an internal definition.
 func (ga *graphAllocator) buildInterference() {
 	n := uint32(len(ga.nodeTmp))
+	words := int((n + 63) / 64)
+	backing := make([]uint64, int(n)*words)
 	ga.adj = make([]util.BitSet, n)
 	for i := range ga.adj {
-		ga.adj[i] = util.NewBitSet(n)
+		ga.adj[i] = util.BitSet{
+			Words: backing[i*words : (i+1)*words],
+			Size:  n,
+		}
 	}
 
+	live := util.NewBitSet(ga.n)
 	for _, b := range ga.f.Blocks {
-		live := util.NewBitSet(ga.n)
+		live.Reset()
 		live.Copy(b.Out)
 		if b.Jmp.Arg.IsTmp() {
 			live.Set(b.Jmp.Arg.Val)
@@ -618,17 +625,18 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 		colors[i] = -1
 	}
 	used := make([]uint64, ng)
-	remaining := ng
+	active := make([]int, ng)
+	for i := range active {
+		active[i] = i
+	}
 
-	for remaining > 0 {
+	for len(active) > 0 {
+		bestPos := -1
 		best := -1
 		bestSat := -1
 		bestAvail := 65
 		bestDegree := -1
-		for i := 0; i < ng; i++ {
-			if colors[i] != -1 {
-				continue
-			}
+		for pos, i := range active {
 			avail := masks[i] &^ used[i]
 			if avail == 0 {
 				return nil, false, i
@@ -640,6 +648,7 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 				sat > bestSat ||
 				(sat == bestSat && availCount < bestAvail) ||
 				(sat == bestSat && availCount == bestAvail && degree > bestDegree) {
+				bestPos = pos
 				best = i
 				bestSat = sat
 				bestAvail = availCount
@@ -649,6 +658,8 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 		if best == -1 {
 			return nil, false, -1
 		}
+		active[bestPos] = active[len(active)-1]
+		active = active[:len(active)-1]
 
 		avail := masks[best] &^ used[best]
 		chosen := -1
@@ -683,7 +694,6 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 				word &^= uint64(1) << uint(b)
 			}
 		}
-		remaining--
 	}
 	return colors, true, -1
 }

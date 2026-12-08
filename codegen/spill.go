@@ -44,9 +44,10 @@ func Spill(f *ir.Function, target arch.Target) {
 
 	spillBoundaryPressure(f, masks, [2]int{regs.GPRSpillLimit, regs.FPRSpillLimit})
 
+	live := util.NewBitSet(f.NTmp)
 	for i := len(f.Blocks) - 1; i >= 0; i-- {
 		b := f.Blocks[i]
-		live := util.NewBitSet(f.NTmp)
+		live.Reset()
 		live.Copy(b.Out)
 		limit(f, live, masks[0], regs.GPRSpillLimit)
 		limit(f, live, masks[1], regs.FPRSpillLimit)
@@ -145,8 +146,9 @@ func assignSpillSlots(f *ir.Function) {
 		}
 	}
 
+	live := util.NewBitSet(f.NTmp)
 	for _, b := range f.Blocks {
-		live := util.NewBitSet(f.NTmp)
+		live.Reset()
 		live.Copy(b.Out)
 		if b.Jmp.Arg.IsTmp() {
 			live.Set(b.Jmp.Arg.Val)
@@ -253,8 +255,9 @@ func constantInt(f *ir.Function, r ir.Ref) int {
 // callee-saved register is usually cheaper than spilling it, but a function
 // with many simultaneous call-live values still has to spill the excess.
 func spillCallLiveOverflow(f *ir.Function, gprLimit, fprLimit int) {
+	live := util.NewBitSet(f.NTmp)
 	for _, b := range f.Blocks {
-		live := util.NewBitSet(f.NTmp)
+		live.Reset()
 		live.Copy(b.Out)
 		if b.Jmp.Arg.IsTmp() {
 			live.Set(b.Jmp.Arg.Val)

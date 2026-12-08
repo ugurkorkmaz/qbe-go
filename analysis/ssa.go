@@ -190,17 +190,37 @@ func insertPhisFor(f *ir.Function, selected map[uint32]bool) {
 //	%x1 = add %a, 1
 //	%x2 = add %x1, 2
 func rename(f *ir.Function) {
-	stacks := make([][]ir.Ref, f.NTmp)
-	newToOld := make(map[uint32]uint32)
-	for t := uint32(0); t < f.NTmp; t++ {
+	oldNTmp := f.NTmp
+	stacks := make([][]ir.Ref, oldNTmp)
+	newToOld := make(map[uint32]uint32, oldNTmp)
+	for t := uint32(0); t < oldNTmp; t++ {
 		newToOld[t] = t
+	}
+
+	// Save only the stacks modified in the current block. A full height
+	// snapshot per block is O(blocks*temps), which dominates SSA construction
+	// on large legacy inputs.
+	marks := make([]uint32, oldNTmp)
+	var stamp uint32
+	type savedHeight struct {
+		t uint32
+		n int
 	}
 
 	var walk func(b *ir.Block)
 	walk = func(b *ir.Block) {
-		origHeights := make([]int, f.NTmp)
-		for i := range stacks {
-			origHeights[i] = len(stacks[i])
+		stamp++
+		if stamp == 0 {
+			clear(marks)
+			stamp = 1
+		}
+		var saved []savedHeight
+		save := func(t uint32) {
+			if t >= uint32(len(marks)) || marks[t] == stamp {
+				return
+			}
+			marks[t] = stamp
+			saved = append(saved, savedHeight{t: t, n: len(stacks[t])})
 		}
 
 		for _, p := range b.Phis {
@@ -208,6 +228,7 @@ func rename(f *ir.Function) {
 			newReg := f.NewTmp(f.Temps[oldReg].Name, p.Cls)
 			p.To = newReg
 			newToOld[newReg.Val] = oldReg
+			save(oldReg)
 			stacks[oldReg] = append(stacks[oldReg], newReg)
 		}
 
@@ -226,6 +247,7 @@ func rename(f *ir.Function) {
 				newReg := f.NewTmp(f.Temps[oldReg].Name, resultClass(ins.Op, ins.Cls))
 				ins.To = newReg
 				newToOld[newReg.Val] = oldReg
+				save(oldReg)
 				stacks[oldReg] = append(stacks[oldReg], newReg)
 			}
 		}
@@ -261,8 +283,8 @@ func rename(f *ir.Function) {
 			walk(s)
 		}
 
-		for i := range stacks {
-			stacks[i] = stacks[i][:origHeights[i]]
+		for i := len(saved) - 1; i >= 0; i-- {
+			stacks[saved[i].t] = stacks[saved[i].t][:saved[i].n]
 		}
 	}
 
