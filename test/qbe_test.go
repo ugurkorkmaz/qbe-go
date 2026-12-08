@@ -63,6 +63,7 @@ var compileTests = []string{
 	"fpcnv.ssa",
 	"gvn1.ssa",
 	"gvn2.ssa",
+	"_gcm2.ssa",
 	"ifc.ssa",
 	"isel1.ssa",
 	"isel2.ssa",
@@ -160,7 +161,8 @@ var runtimeTests = []string{
 // dark.ssa is skipped by upstream on arm64 because it deliberately walks the
 // incoming stack frame. _chacha20.ssa is an upstream register-pressure stress
 // test. The SysV AMD64 backend supports both, so run them there in addition to
-// the shared corpus.
+// the shared corpus. _gcm2.ssa is compile-only: it exercises non-SSA input with
+// cyclic definitions and must not hang the optimizer.
 var amd64CompileTests = []string{"dark.ssa", "_chacha20.ssa"}
 var amd64RuntimeTests = []string{"dark.ssa"}
 
