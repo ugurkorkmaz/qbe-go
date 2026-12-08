@@ -25,6 +25,10 @@ type ARM64Target struct {
 	varargGP         int             // GP registers consumed by named parameters
 	varargFP         int             // FP registers consumed by named parameters
 	err              error           // first unsupported-opcode/data error
+
+	// Symbol binding information for position-independent addressing.
+	symLocal    map[string]bool
+	symExported map[string]bool
 }
 
 // w returns the configured output or stdout.
@@ -57,4 +61,33 @@ func (t *ARM64Target) labelPrefix() string {
 		return "L"
 	}
 	return ".L"
+}
+
+// DefineSymbol implements arch.SymbolDefiner for pipeline pre-registration.
+func (t *ARM64Target) DefineSymbol(name string, exported bool) {
+	t.markSymbol(name, exported)
+}
+
+// markSymbol records a symbol defined in this translation unit. Names are
+// stored in their final assembly spelling, including the Mach-O prefix.
+func (t *ARM64Target) markSymbol(name string, exported bool) {
+	if t.symLocal == nil {
+		t.symLocal = make(map[string]bool)
+		t.symExported = make(map[string]bool)
+	}
+	name = t.symPrefix() + name
+	t.symLocal[name] = true
+	if exported {
+		t.symExported[name] = true
+	}
+}
+
+// symbolNeedsGOT reports whether address materialization must go through the
+// global offset table. Exported symbols may be interposed, and symbols not
+// defined in this translation unit may live in another object or library.
+func (t *ARM64Target) symbolNeedsGOT(name string) bool {
+	if t.symExported[name] {
+		return true
+	}
+	return !t.symLocal[name]
 }

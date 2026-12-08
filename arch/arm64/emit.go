@@ -31,6 +31,7 @@ func (t *ARM64Target) emitPlatformPreamble() {
 func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
 	pfx := t.symPrefix()
+	t.markSymbol(f.Name, f.Exported)
 	t.emitELFStackNote()
 	if t.Debug && !t.fileEmitted && t.SourceFile != "" {
 		fmt.Fprintf(t.w(), ".file 1 %q\n", t.SourceFile)
@@ -469,13 +470,16 @@ func memOffsetFits(cmd string, off int, cls ir.Class) bool {
 	return off%scale == 0
 }
 
-// emitSymAddr materializes a global symbol address.
+// emitSymAddr materializes a global symbol address. Local symbols use direct
+// page relocations; exported or external symbols go through the GOT so the
+// result is valid in PIE executables and shared libraries.
 func (t *ARM64Target) emitSymAddr(reg, sym string) {
+	got := t.symbolNeedsGOT(sym)
 	if t.Apple {
-		t.emitMachOSymAddr(reg, sym)
+		t.emitMachOSymAddr(reg, sym, got)
 		return
 	}
-	t.emitELFSymAddr(reg, sym)
+	t.emitELFSymAddr(reg, sym, got)
 }
 
 // formatRef turns a Ref into an assembly spelling for the given class.
@@ -521,6 +525,7 @@ func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 
 // EmitData writes one global object using the target object format.
 func (t *ARM64Target) EmitData(d *ir.Data) {
+	t.markSymbol(d.Label, d.Exported)
 	t.emitPlatformPreamble()
 	if t.Apple {
 		t.emitMachOData(d)

@@ -404,7 +404,8 @@ func TestStoreConstantToSymbolKeepsValueScratch(t *testing.T) {
 
 	asm := compileWithGlobals(t, f, &arm64.ARM64Target{Apple: false}, []string{"g"})
 	assertContains(t, asm, "movz w17, #7")
-	assertContains(t, asm, "adrp x16, g")
+	assertContains(t, asm, "adrp x16, :got:g")
+	assertContains(t, asm, "ldr x16, [x16, :got_lo12:g]")
 	assertContains(t, asm, "str w17, [x16]")
 }
 
@@ -443,9 +444,26 @@ func TestAppleSymbolPrefix(t *testing.T) {
 
 	asm := compileWithGlobals(t, f, &arm64.ARM64Target{Apple: true}, []string{"msg"})
 	assertContains(t, asm, ".globl _sym")
-	assertContains(t, asm, "adrp x")
-	assertContains(t, asm, "_msg@PAGE")
-	assertContains(t, asm, "_msg@PAGEOFF")
+	assertContains(t, asm, "adrp x0, _msg@GOTPAGE")
+	assertContains(t, asm, "ldr x0, [x0, _msg@GOTPAGEOFF]")
+}
+
+// Local, non-exported data does not need a GOT load and keeps direct page
+// relocations.
+func TestLocalSymbolUsesDirectPageAddress(t *testing.T) {
+	b := builder.NewBuilder("local_sym")
+	b.Block("start")
+	p := b.Copy(ir.Kl, ir.Ref{Kind: ir.RSym, Val: 0})
+	b.Ret(ir.Kl, p)
+	f := b.Build()
+
+	var buf bytes.Buffer
+	tgt := &arm64.ARM64Target{}
+	tgt.Out = &buf
+	tgt.EmitData(&ir.Data{Label: "g", Items: []ir.DataItem{{Type: "w", Value: 1}}})
+	asm := compileWithGlobals(t, f, tgt, []string{"g"})
+	assertContains(t, asm, "adrp x0, g")
+	assertContains(t, asm, "add x0, x0, :lo12:g")
 }
 
 // TestAddressFolding checks that add-constant + load becomes a single load

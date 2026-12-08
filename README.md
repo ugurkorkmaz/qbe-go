@@ -16,16 +16,17 @@ enough to use as a compiler-backend playground. The primary target is
 (`arm64`, AAPCS64) shares the same backend, optimizations, and register
 allocator and is validated by the same compile/assemble/runtime suite.
 
-> **Project status:** active prototype, latest release **v0.9.0**. The ARM64
-> pipeline passes the upstream corpus plus the `_gcm2` non-SSA stress case on
-> both macOS arm64 and Linux arm64: **59 compile/assemble tests** and **57
-> opt-in runtime tests**, plus semantic, differential, ABI, regalloc, and
-> frontend suites on both targets. The Linux/System V AMD64 target passes all
-> 59 corpus tests plus the `dark` and `_chacha20` cases (**61 compile/assemble
-> tests** and **58 opt-in runtime tests** on x86_64), including PIE executables
-> and startup-loaded shared libraries. Its 59-test corpus text total is
-> 13,307 B versus 13,248 B for C QBE 1.3, runtime is at parity, and legacy BF
-> compile work is down to roughly 2x C QBE.
+> **Project status:** active prototype, latest release **v0.9.0**. ARM64 is
+> production-supported on macOS arm64 and Linux arm64; AMD64 is
+> production-supported on Linux x86_64. The ARM64 pipeline passes the upstream
+> corpus plus the `_gcm2` non-SSA stress case on both ARM64 hosts: **59
+> compile/assemble tests** and **57 opt-in runtime tests**, including PIE
+> executables and startup-loaded shared libraries. The Linux/System V AMD64
+> target passes all 59 corpus tests plus the `dark` and `_chacha20` cases
+> (**61 compile/assemble tests** and **58 opt-in runtime tests** on x86_64),
+> including PIE executables and startup-loaded shared libraries. Its 59-test
+> corpus text total is 13,307 B versus 13,248 B for C QBE 1.3, runtime is at
+> parity, and legacy BF compile work is down to roughly 2x C QBE.
 
 ---
 
@@ -83,7 +84,7 @@ approachable:
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Secondary target** | `linux/arm64`, target name `arm64` (ELF/AAPCS64) |
-| **Additional target** | `linux/amd64`, System V (`amd64`) |
+| **Supported target** | `linux/amd64`, System V (`amd64`) |
 | **Input** | QBE `.ssa` text or the Go builder API |
 | **Output** | ARM64 assembly (Mach-O/ELF) and Linux AMD64 assembly (ELF) |
 | **Dependencies** | Go standard library only |
@@ -99,7 +100,7 @@ The primary supported path is Apple ARM64; Linux ARM64 uses the same backend wit
 | Target | CLI name | Status |
 |---|---|---|
 | macOS on Apple Silicon | `arm64_apple` | **Primary target.** Compiled, assembled, and runtime-tested. |
-| Linux on ARM64 | `arm64` | ELF/AAPCS64 target. Compiled, assembled, and runtime-tested on `ubuntu-24.04-arm`. |
+| Linux on ARM64 | `arm64` | **Supported target.** ELF/AAPCS64 output, PIE executables, startup-loaded shared libraries, and initial-exec TLS. Compiled, assembled, and runtime-tested on `ubuntu-24.04-arm`. |
 | Linux on x86_64 | `amd64` | **Supported System V target.** Scalar values, aggregates, stack arguments, variadic functions, initial-exec TLS, PIC data addressing, PIE executables, startup-loaded shared libraries, indirect calls, and the upstream corpus compile, assemble, and run on x86_64. Windows and general-dynamic TLS/dlopen remain future work. |
 | Other architectures | — | Not implemented. |
 
@@ -113,6 +114,8 @@ The backend covers:
   `va_list` and the standard AAPCS64 register/stack `va_list`.
 - `env` arguments through `x9`.
 - Mach-O TLS descriptors and ELF initial-exec thread-local storage.
+- Position-independent addressing for PIE executables and startup-loaded
+  shared libraries on both ARM64 object formats.
 - Constant-size and dynamic `alloc`.
 - Original QBE aggregate/memory tests (`abi1`–`abi9`, `mem1`–`mem3`) plus
   selected extension tests (`env`, `tls`, `vararg1`, `vararg2`).
@@ -1084,8 +1087,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
 ### Current limitations
 
 - **Linux ARM64 is newly validated.** macOS remains the primary, most
-  battle-tested target. Linux coverage focuses on the curated QBE corpus;
-  PIE/shared-library edge cases and distro/toolchain combinations are narrower.
+  battle-tested target. Linux coverage focuses on the curated QBE corpus and
+  PIE/shared-library smoke tests; distro/toolchain combinations are narrower.
 - **AMD64 platform scope.** It is Linux/System V only. Initial-exec TLS is
   supported for executables and startup-loaded shared libraries; general-
   dynamic TLS/dlopen, the Windows ABI, and broader PIE/shared-library toolchain
@@ -1103,8 +1106,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
 
 ### Possible next steps
 
-- Broader Linux ARM64 coverage: PIE/shared libraries, more libc/toolchain
-  combinations, and cross-distro CI.
+- Broader ARM64 coverage: more libc/toolchain combinations, cross-distro CI,
+  and additional shared-library edge cases.
 - Full points-to analysis and cross-block store forwarding/dead-store
   elimination.
 - More aggressive conditional constant propagation and loop optimizations.

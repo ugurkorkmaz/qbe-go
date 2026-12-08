@@ -26,6 +26,14 @@ type RegConfig struct {
 	CallLiveFPR   int
 }
 
+// SymbolDefiner is implemented by targets that need every symbol definition
+// before code emission, for example to choose direct or GOT-based addressing.
+// The pipeline calls DefineSymbol for all data objects and functions before
+// emitting any of them. Targets that do not need a prepass may omit it.
+type SymbolDefiner interface {
+	DefineSymbol(name string, exported bool)
+}
+
 // Target represents an architecture-specific backend.
 //
 // Register IDs are target-specific and must fit in a uint64 bitmask. Registers
