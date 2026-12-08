@@ -3,6 +3,7 @@ package devtool
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -10,23 +11,98 @@ import (
 	"time"
 )
 
+type compileSample struct {
+	wall time.Duration
+	cpu  time.Duration
+}
+
+func runCompileSample(c *Config, bin, target, src string) (compileSample, error) {
+	cmd := exec.Command(bin, "-t", target, "-o", os.DevNull, src)
+	cmd.Dir = c.Root
+	start := time.Now()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return compileSample{}, fmt.Errorf("compile %s: %w\n%s", src, err, out)
+	}
+	sample := compileSample{wall: time.Since(start)}
+	if cmd.ProcessState != nil {
+		sample.cpu = cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	}
+	return sample, nil
+}
+
+func medianSample(samples []compileSample) compileSample {
+	walls := make([]time.Duration, len(samples))
+	cpus := make([]time.Duration, len(samples))
+	for i, sample := range samples {
+		walls[i] = sample.wall
+		cpus[i] = sample.cpu
+	}
+	sort.Slice(walls, func(i, j int) bool { return walls[i] < walls[j] })
+	sort.Slice(cpus, func(i, j int) bool { return cpus[i] < cpus[j] })
+	return compileSample{
+		wall: walls[len(walls)/2],
+		cpu:  cpus[len(cpus)/2],
+	}
+}
+
 func measureCompile(c *Config, bin, target, src string, warmup, rounds int) (time.Duration, error) {
 	for i := 0; i < warmup; i++ {
 		if out, err := run(c.Root, bin, "-t", target, "-o", os.DevNull, src); err != nil {
 			return 0, fmt.Errorf("compile %s: %w\n%s", src, err, out)
 		}
 	}
-	samples := make([]time.Duration, 0, rounds)
+	samples := make([]compileSample, 0, rounds)
 	for i := 0; i < rounds; i++ {
-		start := time.Now()
-		out, err := run(c.Root, bin, "-t", target, "-o", os.DevNull, src)
+		sample, err := runCompileSample(c, bin, target, src)
 		if err != nil {
-			return 0, fmt.Errorf("compile %s: %w\n%s", src, err, out)
+			return 0, err
 		}
-		samples = append(samples, time.Since(start))
+		samples = append(samples, sample)
 	}
-	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
-	return samples[len(samples)/2], nil
+	return medianSample(samples).wall, nil
+}
+
+// measureCompilePair alternates Go and C QBE runs so CPU-frequency changes or
+// transient host load affect both sides similarly. It returns the median
+// wall/CPU sample for each backend.
+func measureCompilePair(c *Config, src string, warmup, rounds int) (compileSample, compileSample, error) {
+	for i := 0; i < warmup; i++ {
+		if _, err := runCompileSample(c, c.QbeGo, c.Target, src); err != nil {
+			return compileSample{}, compileSample{}, err
+		}
+		if _, err := runCompileSample(c, c.QbeC, c.CTarget, src); err != nil {
+			return compileSample{}, compileSample{}, err
+		}
+	}
+	goSamples := make([]compileSample, 0, rounds)
+	cSamples := make([]compileSample, 0, rounds)
+	for i := 0; i < rounds; i++ {
+		if i%2 == 0 {
+			g, err := runCompileSample(c, c.QbeGo, c.Target, src)
+			if err != nil {
+				return compileSample{}, compileSample{}, err
+			}
+			cs, err := runCompileSample(c, c.QbeC, c.CTarget, src)
+			if err != nil {
+				return compileSample{}, compileSample{}, err
+			}
+			goSamples = append(goSamples, g)
+			cSamples = append(cSamples, cs)
+		} else {
+			cs, err := runCompileSample(c, c.QbeC, c.CTarget, src)
+			if err != nil {
+				return compileSample{}, compileSample{}, err
+			}
+			g, err := runCompileSample(c, c.QbeGo, c.Target, src)
+			if err != nil {
+				return compileSample{}, compileSample{}, err
+			}
+			cSamples = append(cSamples, cs)
+			goSamples = append(goSamples, g)
+		}
+	}
+	return medianSample(goSamples), medianSample(cSamples), nil
 }
 
 // RunTime compares compile time for the selected workloads.

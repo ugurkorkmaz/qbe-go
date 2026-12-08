@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `qbe-dev bench budget` measures corpus `.text` size and compile work against
+  C QBE, with configurable ceilings. CI runs the full budget on macOS ARM64 and
+  a deterministic AMD64 size budget on Linux.
+
 ## [v0.13.1] - 2026-12-09
 
 This patch release focuses on compile-time efficiency, CI hardening, and

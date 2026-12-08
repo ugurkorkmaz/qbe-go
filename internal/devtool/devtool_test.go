@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestExtractSection(t *testing.T) {
@@ -62,5 +63,30 @@ func TestTextSize(t *testing.T) {
 	}
 	if size == 0 {
 		t.Fatal("empty .text section")
+	}
+}
+
+func TestSubtractFloor(t *testing.T) {
+	if got := subtractFloor(3*time.Second, time.Second); got != 2*time.Second {
+		t.Fatalf("subtractFloor = %v, want 2s", got)
+	}
+	if got := subtractFloor(time.Second, 3*time.Second); got != 0 {
+		t.Fatalf("subtractFloor clamped = %v, want 0", got)
+	}
+}
+
+func TestWorkRatio(t *testing.T) {
+	cases := []struct {
+		goWork, cWork time.Duration
+		want          float64
+	}{
+		{2 * time.Second, time.Second, 2},
+		{time.Second, time.Second, 1},
+		{0, 0, 0},
+	}
+	for _, tc := range cases {
+		if got := workRatio(tc.goWork, tc.cWork); got != tc.want {
+			t.Fatalf("workRatio(%v, %v) = %v, want %v", tc.goWork, tc.cWork, got, tc.want)
+		}
 	}
 }

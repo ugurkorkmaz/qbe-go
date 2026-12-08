@@ -186,12 +186,12 @@ pull request and all five checks before merge:
 - **macOS arm64:** trusted same-repository PRs (`OWNER`, `MEMBER`, or
   `COLLABORATOR`) run on a self-hosted Apple-silicon runner; fork and bot PRs
   fall back to GitHub-hosted macOS. The job runs formatting, `go vet`, the full
-  compile/assemble suite, a benchmark smoke run, and the opt-in runtime suites.
-  The self-hosted runner still runs as the host user; use a dedicated user or VM
-  if stronger isolation is required.
+  compile/assemble suite, a benchmark smoke run, the performance budget, and the
+  opt-in runtime suites. The self-hosted runner still runs as the host user; use
+  a dedicated user or VM if stronger isolation is required.
 - **Linux build:** `go vet`, the platform-independent suite, AMD64 compile/
   assemble tests, cproc integration, and the full Hare suite, plus the opt-in
-  upstream runtime corpus on x86-64.
+  upstream runtime corpus on x86-64 and the AMD64 size budget.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
   regalloc, frontend, cproc integration, the full Hare suite, and runtime suites
   on native ARM64 hardware.
@@ -244,6 +244,9 @@ QBE_RUNTIME=1 go test -count=1 ./test -run TestOriginalRuntime -timeout 300s
 
 # Benchmarks
 go test ./bench -bench . -benchmem -count=3
+
+# Performance budget against a local C QBE
+go run ./cmd/qbe-dev bench budget -qbe /path/to/qbe
 ```
 
 When adding or changing a feature:

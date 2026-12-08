@@ -48,6 +48,7 @@ commands:
               bench size      executable .text size
               bench time      compile time
               bench runtime   runtime, CPU time, and output parity
+              bench budget    performance ceilings vs C QBE
               bench all       run all comparisons
   example   Build and run examples/hello.ssa
 
@@ -110,12 +111,16 @@ func runGoTest(root, timeout string, verbose bool, target string, runtimeSuite b
 
 func runBench(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("missing bench command (corpus, size, time, runtime, all)")
+		return fmt.Errorf("missing bench command (corpus, size, time, runtime, budget, all)")
 	}
 	sub := args[0]
 	cfg := devtool.NewConfig()
+	budgetOpts := devtool.DefaultBudgetOptions()
 	fs := flag.NewFlagSet("bench "+sub, flag.ExitOnError)
 	cfg.AddFlags(fs)
+	if sub == "budget" {
+		budgetOpts.AddFlags(fs)
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -123,6 +128,25 @@ func runBench(args []string) error {
 		return err
 	}
 	defer cfg.Close()
+
+	if sub == "budget" {
+		if len(fs.Args()) != 0 {
+			return fmt.Errorf("bench budget does not accept workload arguments")
+		}
+		corpus, err := cfg.CorpusWorkloads()
+		if err != nil {
+			return err
+		}
+		normal, err := cfg.SelectedWorkloads(nil, devtool.DefaultNormalWorkloads)
+		if err != nil {
+			return err
+		}
+		bf, err := cfg.SelectedWorkloads(nil, devtool.DefaultBFWorkloads)
+		if err != nil {
+			return err
+		}
+		return devtool.RunBudget(cfg, corpus, normal, bf, budgetOpts)
+	}
 
 	if sub == "all" {
 		corpus, err := cfg.CorpusWorkloads()
