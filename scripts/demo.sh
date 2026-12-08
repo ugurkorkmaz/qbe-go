@@ -10,7 +10,7 @@ cc=${CC:-cc}
 target=${QBE_TARGET:-arm64_apple}
 
 echo "==> building qbe-go"
-(cd "$root" && go build -o "$tmp/qbe-go" .)
+(cd "$root" && go build -o "$tmp/qbe-go" ./cmd/qbe-go)
 
 echo "==> compiling examples/hello.ssa"
 "$tmp/qbe-go" -t "$target" -o "$tmp/hello.s" "$root/examples/hello.ssa"

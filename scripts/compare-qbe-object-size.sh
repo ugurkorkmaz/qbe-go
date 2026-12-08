@@ -23,7 +23,7 @@ if [ -z "$qbe" ] || [ ! -x "$qbe" ]; then
 fi
 
 echo "==> building qbe-go"
-(cd "$root" && go build -o "$tmp/qbe-go" .)
+(cd "$root" && go build -o "$tmp/qbe-go" ./cmd/qbe-go)
 
 text_size() {
 	obj=$1

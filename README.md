@@ -138,13 +138,13 @@ The compiler itself does not require a C compiler or CGO.
 ```sh
 git clone https://github.com/ugurkorkmaz/qbe-go.git
 cd qbe-go
-go build -o qbe-go .
+go build -o qbe-go ./cmd/qbe-go
 ```
 
 Optionally install it on your `PATH`:
 
 ```sh
-go install .
+go install ./cmd/qbe-go
 ```
 
 ### Compile and link a function
@@ -1023,7 +1023,7 @@ temporaries that actually occur in the IR.
 
 | Path | Responsibility |
 |---|---|
-| `main.go` | Standalone CLI and target selection. |
+| `cmd/qbe-go/` | Standalone CLI and target selection. |
 | `pipeline/` | Shared parse, optimize, lower, and emit orchestration. |
 | `ir/` | IR definitions: functions, blocks, instructions, refs, types, data. |
 | `builder/` | Fluent API for constructing IR. |
@@ -1222,7 +1222,7 @@ field-sensitive points-to analysis.
 
 ### How do I add a new backend?
 
-Implement the `arch.Target` interface and wire it into `main.go`. The interface
+Implement the `arch.Target` interface and wire it into `cmd/qbe-go/main.go`. The interface
 covers register configuration (`Registers`), register naming, ABI lowering,
 function emission, and data emission. `arch/amd64` is an experimental System V
 backend.

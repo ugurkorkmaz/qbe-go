@@ -100,7 +100,7 @@ cc hello.s -o hello
 
 # Brainfuck -> QBE SSA, then use the normal qbe-go CLI.
 /tmp/bfc -S -o hello.ssa test/frontends/bf/testdata/hello.bf
-go run . -t arm64_apple -o hello.s hello.ssa
+go run ./cmd/qbe-go -t arm64_apple -o hello.s hello.ssa
 cc hello.s -o hello
 ./hello
 ```
