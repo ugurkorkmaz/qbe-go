@@ -1,7 +1,7 @@
-//go:build arm64
+//go:build arm64 || (linux && amd64)
 
 // Package test runs a curated subset of the upstream QBE test suite against
-// the native ARM64 backend: arm64_apple on Darwin and ELF/AAPCS64 on Linux.
+// the native backend: ARM64 (Mach-O or ELF/AAPCS64) or Linux/System V AMD64.
 //
 // Safety model:
 //   - go test ./... only compiles and assembles files. No binary is executed.
@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,12 @@ var runtimeTests = []string{
 	"vararg2.ssa",
 }
 
+// dark.ssa is skipped by upstream on arm64 because it deliberately walks the
+// incoming stack frame. The SysV AMD64 backend supports that layout, so run it
+// there in addition to the shared corpus.
+var amd64CompileTests = []string{"dark.ssa"}
+var amd64RuntimeTests = []string{"dark.ssa"}
+
 // compileFile parses one .ssa file and runs the same compilation pipeline as
 // the CLI. It returns the generated assembly.
 func compileFile(t *testing.T, path string) []byte {
@@ -213,7 +220,11 @@ func TestOriginalCompile(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler available")
 	}
-	for _, name := range compileTests {
+	tests := compileTests
+	if runtime.GOARCH == "amd64" {
+		tests = append(append([]string{}, compileTests...), amd64CompileTests...)
+	}
+	for _, name := range tests {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(".", name)
 			asm := compileFile(t, path)
@@ -245,7 +256,11 @@ func TestOriginalRuntime(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler available")
 	}
-	for _, name := range runtimeTests {
+	tests := runtimeTests
+	if runtime.GOARCH == "amd64" {
+		tests = append(append([]string{}, runtimeTests...), amd64RuntimeTests...)
+	}
+	for _, name := range tests {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(".", name)
 			asm := compileFile(t, path)
