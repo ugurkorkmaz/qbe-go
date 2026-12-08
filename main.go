@@ -8,6 +8,8 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/ugurkorkmaz/qbe-go/arch"
+	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
@@ -19,14 +21,16 @@ var version = "dev"
 // main implements the standalone .ssa -> assembly command.
 //
 // On macOS the default target is arm64_apple, because symbols and TLS use
-// Mach-O conventions there. On other systems the default is plain arm64.
+// Mach-O conventions there. Linux defaults to the host architecture.
 func main() {
 	defaultTarget := "arm64"
 	if runtime.GOOS == "darwin" {
 		defaultTarget = "arm64_apple"
+	} else if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		defaultTarget = "amd64"
 	}
 	outPath := flag.String("o", "", "Output assembly file")
-	targetName := flag.String("t", defaultTarget, "Target (arm64 for Linux ELF, arm64_apple for Mach-O)")
+	targetName := flag.String("t", defaultTarget, "Target (arm64, arm64_apple, amd64)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	debug := flag.Bool("g", false, "Emit source line debug directives")
 	dumpIR := flag.Bool("dump-ir", false, "Dump IR after each pipeline stage to stderr")
@@ -47,14 +51,16 @@ func main() {
 		log.Fatalf("Failed to read input: %v", err)
 	}
 
-	// 1. Select a concrete backend. Only the ARM64 implementation exists
-	// today; arm64_apple additionally enables Mach-O symbol/TLS rules.
-	var target *arm64.ARM64Target
-	if *targetName == "arm64" {
+	// 1. Select a concrete backend.
+	var target arch.Target
+	switch *targetName {
+	case "arm64":
 		target = &arm64.ARM64Target{Apple: false}
-	} else if *targetName == "arm64_apple" {
+	case "arm64_apple":
 		target = &arm64.ARM64Target{Apple: true}
-	} else {
+	case "amd64":
+		target = &amd64.AMD64Target{}
+	default:
 		log.Fatalf("Unsupported target: %s", *targetName)
 	}
 
@@ -68,9 +74,14 @@ func main() {
 		defer f.Close()
 		out = f
 	}
-	target.Out = out
-	target.Debug = *debug
-	target.SourceFile = inputPath
+	switch t := target.(type) {
+	case *arm64.ARM64Target:
+		t.Out = out
+		t.Debug = *debug
+		t.SourceFile = inputPath
+	case *amd64.AMD64Target:
+		t.Out = out
+	}
 
 	// 3. Parse, lower, and emit through the shared backend pipeline.
 	opts := pipeline.Options{}
