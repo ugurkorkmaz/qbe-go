@@ -223,7 +223,7 @@ func rename(f *ir.Function) {
 			}
 			if ins.To.IsTmp() {
 				oldReg := newToOld[ins.To.Val]
-				newReg := f.NewTmp(f.Temps[oldReg].Name, ins.Cls)
+				newReg := f.NewTmp(f.Temps[oldReg].Name, resultClass(ins.Op, ins.Cls))
 				ins.To = newReg
 				newToOld[newReg.Val] = oldReg
 				stacks[oldReg] = append(stacks[oldReg], newReg)
@@ -265,6 +265,23 @@ func rename(f *ir.Function) {
 	}
 
 	walk(f.Start)
+}
+
+// resultClass returns the class of an instruction's result. Comparisons
+// carry the operand class in ins.Cls for emission, but always produce a word.
+func resultClass(op ir.Opcode, cls ir.Class) ir.Class {
+	switch op {
+	case ir.Oceqw, ir.Ocnew, ir.Ocsltw, ir.Ocslew, ir.Ocsgtw, ir.Ocsgew,
+		ir.Ocugew, ir.Ocugtw, ir.Oculew, ir.Ocultw,
+		ir.Oceql, ir.Ocnel, ir.Ocsltl, ir.Ocslel, ir.Ocsgtl, ir.Ocsgel,
+		ir.Ocugel, ir.Ocugtl, ir.Oculel, ir.Ocultl,
+		ir.Oceqs, ir.Ocnes, ir.Oclts, ir.Ocles, ir.Ocgts, ir.Ocges,
+		ir.Ocos, ir.Ocuos,
+		ir.Oceqd, ir.Ocned, ir.Ocltd, ir.Ocled, ir.Ocgtd, ir.Ocged,
+		ir.Ocod, ir.Ocuod:
+		return ir.Kw
+	}
+	return cls
 }
 
 // SSAForTemps inserts phis and renames only the selected temporary IDs. It is
@@ -337,7 +354,7 @@ func renameFor(f *ir.Function, selected map[uint32]bool) {
 			if ins.To.IsTmp() {
 				old := ins.To.Val
 				if selected[old] {
-					fresh := f.NewTmp(f.Temps[old].Name, ins.Cls)
+					fresh := f.NewTmp(f.Temps[old].Name, resultClass(ins.Op, ins.Cls))
 					ins.To = fresh
 					newToOld[fresh.Val] = old
 					stacks[old] = append(stacks[old], fresh)

@@ -7,13 +7,19 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Scalar Linux/System V AMD64 target spike (`-t amd64`): integer/float
-  operations, memory, branches, direct calls, and basic runtime tests.
+  operations, stack arguments, memory, branches, direct calls, and basic
+  runtime tests.
 
 ### Changed
 
 - Register allocation and spilling now obtain register-file masks, allocation
   order, callee-saved sets, call clobbers, and spill limits from
   `arch.Target.Registers` instead of ARM64 constants in generic codegen.
+### Fixed
+
+- SSA construction now gives comparison results the word class even though
+  `ins.Cls` carries the operand class for emission.
+
 
 ## [v0.7.1] - 2026-12-08
 

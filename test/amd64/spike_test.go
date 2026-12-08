@@ -95,6 +95,33 @@ func TestScalarLoop(t *testing.T) {
 	}
 }
 
+func TestStackArguments(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `function w $sum8(w %a, w %b, w %c, w %d,
+                       w %e, w %f, w %g, w %h) {
+@start
+	%s0 =w add %a, %b
+	%s1 =w add %s0, %c
+	%s2 =w add %s1, %d
+	%s3 =w add %s2, %e
+	%s4 =w add %s3, %f
+	%s5 =w add %s4, %g
+	%s6 =w add %s5, %h
+	ret %s6
+}
+export function w $main() {
+@start
+	%r =w call $sum8(w 1, w 2, w 3, w 4, w 5, w 6, w 7, w 8)
+	ret %r
+}
+`
+	if code := runSSA(t, src); code != 36 {
+		t.Fatalf("expected exit 36, got %d", code)
+	}
+}
+
 func TestScalarMemory(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler available")

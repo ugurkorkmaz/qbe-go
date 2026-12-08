@@ -96,7 +96,7 @@ The primary supported path is Apple ARM64; Linux ARM64 uses the same backend wit
 |---|---|---|
 | macOS on Apple Silicon | `arm64_apple` | **Primary target.** Compiled, assembled, and runtime-tested. |
 | Linux on ARM64 | `arm64` | ELF/AAPCS64 target. Compiled, assembled, and runtime-tested on `ubuntu-24.04-arm`. |
-| Linux on x86_64 | `amd64` | Scalar System V spike. Basic integer/control-flow/memory/call tests pass; full QBE coverage is future work. |
+| Linux on x86_64 | `amd64` | Scalar System V spike. Scalar integer/float, stack arguments, control flow, memory, and direct calls are tested; full QBE coverage is future work. |
 | Other architectures | — | Not implemented. |
 
 The backend covers:
@@ -1075,9 +1075,10 @@ users can replace any stage while keeping the rest of the pipeline intact.
 - **Linux ARM64 is newly validated.** macOS remains the primary, most
   battle-tested target. Linux coverage focuses on the curated QBE corpus;
   PIE/shared-library edge cases and distro/toolchain combinations are narrower.
-- **AMD64 is a scalar spike.** Linux/System V integer, memory, branch, and
-  direct-call paths are covered by basic tests; aggregates, variadics, TLS,
-  dynamic allocation, and full QBE coverage are not implemented yet.
+- **AMD64 is a scalar spike.** Linux/System V integer/float, stack-argument,
+  memory, branch, and direct-call paths are covered by basic tests; aggregates,
+  variadics, TLS, dynamic allocation, and full QBE coverage are not implemented
+  yet.
 - **Conservative alias roots.** GVN is offset- and width-sensitive within a
   root, but does not yet have full points-to analysis. Store forwarding and DSE
   are block-local.
