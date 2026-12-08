@@ -14,6 +14,9 @@ All notable changes to this project will be documented in this file.
 
 - Replaced the shell/Python comparison and demo scripts with the Go
   `cmd/qbe-dev` tool and shared `internal/devtool` helpers.
+- The `qbe-go` CLI now supports stdin/stdout through `-`, atomic `-o` file
+  writes, `-O0`/`-O1`, target listing with `-targets` or `-t ?`, and cleaner
+  usage/error exit codes.
 
 ## [v0.8.1] - 2026-12-08
 

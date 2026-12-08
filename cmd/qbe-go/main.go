@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
@@ -18,80 +21,240 @@ import (
 // version is overridden by release builds with -ldflags -X main.version=...
 var version = "dev"
 
-// main implements the standalone .ssa -> assembly command.
-//
-// On macOS the default target is arm64_apple, because symbols and TLS use
-// Mach-O conventions there. Linux defaults to the host architecture.
 func main() {
-	defaultTarget := "arm64"
-	if runtime.GOOS == "darwin" {
-		defaultTarget = "arm64_apple"
-	} else if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
-		defaultTarget = "amd64"
-	}
-	outPath := flag.String("o", "", "Output assembly file")
-	targetName := flag.String("t", defaultTarget, "Target (arm64, arm64_apple, amd64)")
-	showVersion := flag.Bool("version", false, "Print version and exit")
-	debug := flag.Bool("g", false, "Emit source line debug directives")
-	dumpIR := flag.Bool("dump-ir", false, "Dump IR after each pipeline stage to stderr")
-	flag.Parse()
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
 
-	if *showVersion {
-		fmt.Printf("qbe-go %s\n", version)
-		return
+// run is the testable command entry point. It returns the process exit code.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	err := runE(normalizeArgs(args), stdin, stdout, stderr)
+	if err == nil {
+		return 0
 	}
-	if flag.NArg() == 0 {
-		fmt.Printf("Usage: qbe-go [-version] [-g] [-dump-ir] [-o output.s] [-t target] <input.ssa>\n")
-		os.Exit(1)
+	if errors.Is(err, flag.ErrHelp) {
+		usage(stderr)
+		return 0
 	}
+	var usageErr usageError
+	if errors.As(err, &usageErr) {
+		fmt.Fprintf(stderr, "qbe-go: %s\n\n", usageErr.msg)
+		usage(stderr)
+		return 2
+	}
+	fmt.Fprintf(stderr, "qbe-go: %v\n", err)
+	return 1
+}
 
-	inputPath := flag.Arg(0)
-	input, err := os.ReadFile(inputPath)
-	if err != nil {
-		log.Fatalf("Failed to read input: %v", err)
-	}
+type usageError struct {
+	msg string
+}
 
-	// 1. Select a concrete backend.
-	var target arch.Target
-	switch *targetName {
-	case "arm64":
-		target = &arm64.ARM64Target{Apple: false}
-	case "arm64_apple":
-		target = &arm64.ARM64Target{Apple: true}
-	case "amd64":
-		target = &amd64.AMD64Target{}
-	default:
-		log.Fatalf("Unsupported target: %s", *targetName)
-	}
+func (e usageError) Error() string { return e.msg }
 
-	// 2. Write to stdout unless -o was supplied.
-	var out io.Writer = os.Stdout
-	if *outPath != "" {
-		f, err := os.Create(*outPath)
-		if err != nil {
-			log.Fatalf("Failed to create output file: %v", err)
+func runE(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	def := defaultTarget()
+	fs := flag.NewFlagSet("qbe-go", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	var (
+		outPath    string
+		targetName string
+		optLevel   string
+		showVer    bool
+		listTarget bool
+		debugLines bool
+		dumpIR     bool
+	)
+	fs.StringVar(&outPath, "o", "", "output file, or - for stdout")
+	fs.StringVar(&targetName, "t", "", "target: arm64_apple, arm64, amd64")
+	fs.StringVar(&optLevel, "O", "1", "optimization level (0 or 1)")
+	fs.BoolVar(&showVer, "version", false, "print version and exit")
+	fs.BoolVar(&listTarget, "targets", false, "list targets and exit")
+	fs.BoolVar(&debugLines, "g", false, "emit source line debug directives")
+	fs.BoolVar(&dumpIR, "dump-ir", false, "dump IR after each stage to stderr")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
 		}
-		defer f.Close()
-		out = f
+		return usageError{msg: err.Error()}
 	}
+
+	if showVer {
+		fmt.Fprintf(stdout, "qbe-go %s\n", version)
+		return nil
+	}
+	if listTarget || targetName == "?" {
+		printTargets(stdout)
+		return nil
+	}
+	if optLevel != "0" && optLevel != "1" {
+		return usageError{msg: fmt.Sprintf("invalid optimization level %q (use 0 or 1)", optLevel)}
+	}
+	if fs.NArg() != 1 {
+		return usageError{msg: "expected exactly one input file (use - for stdin)"}
+	}
+	inputPath := fs.Arg(0)
+	if targetName == "" {
+		if def == "" {
+			return usageError{msg: fmt.Sprintf("no default target for %s/%s; use -t", runtime.GOOS, runtime.GOARCH)}
+		}
+		targetName = def
+	}
+	target, err := newTarget(targetName)
+	if err != nil {
+		return usageError{msg: err.Error()}
+	}
+
+	input, err := readInput(inputPath, stdin)
+	if err != nil {
+		return err
+	}
+
+	var asm bytes.Buffer
 	switch t := target.(type) {
 	case *arm64.ARM64Target:
-		t.Out = out
-		t.Debug = *debug
-		t.SourceFile = inputPath
+		t.Out = &asm
+		if debugLines {
+			t.Debug = true
+			if inputPath != "-" {
+				t.SourceFile = inputPath
+			}
+		}
 	case *amd64.AMD64Target:
-		t.Out = out
+		t.Out = &asm
 	}
 
-	// 3. Parse, lower, and emit through the shared backend pipeline.
-	opts := pipeline.Options{}
-	if *dumpIR {
+	opts := pipeline.Options{DisableOptimizations: optLevel == "0"}
+	if dumpIR {
 		opts.Debug = func(stage string, f *ir.Function) {
-			fmt.Fprintf(os.Stderr, "\n### IR after %s: %s\n", stage, f.Name)
-			ir.Dump(os.Stderr, f)
+			fmt.Fprintf(stderr, "\n### IR after %s: %s\n", stage, f.Name)
+			ir.Dump(stderr, f)
 		}
 	}
 	if err := pipeline.CompileSSAWithOptions(input, target, opts); err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("compile %s: %w", inputPath, err)
 	}
+
+	if outPath == "" || outPath == "-" {
+		_, err = stdout.Write(asm.Bytes())
+		return err
+	}
+	return writeFileAtomic(outPath, asm.Bytes())
+}
+
+func newTarget(name string) (arch.Target, error) {
+	switch name {
+	case "arm64":
+		return &arm64.ARM64Target{Apple: false}, nil
+	case "arm64_apple":
+		return &arm64.ARM64Target{Apple: true}, nil
+	case "amd64":
+		return &amd64.AMD64Target{}, nil
+	default:
+		return nil, fmt.Errorf("unsupported target %q (use -targets)", name)
+	}
+}
+
+func defaultTarget() string {
+	switch runtime.GOOS + "/" + runtime.GOARCH {
+	case "darwin/arm64":
+		return "arm64_apple"
+	case "linux/arm64":
+		return "arm64"
+	case "linux/amd64":
+		return "amd64"
+	default:
+		return ""
+	}
+}
+
+func printTargets(w io.Writer) {
+	fmt.Fprintln(w, "arm64_apple  macOS ARM64 (Mach-O)")
+	fmt.Fprintln(w, "arm64        Linux ARM64 (ELF/AAPCS64)")
+	fmt.Fprintln(w, "amd64        Linux x86_64 (ELF/System V)")
+}
+
+func readInput(path string, stdin io.Reader) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(stdin)
+	}
+	return os.ReadFile(path)
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	f, err := os.CreateTemp(dir, "."+base+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create output: %w", err)
+	}
+	name := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write output: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	mode := os.FileMode(0644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := os.Chmod(name, mode); err != nil {
+		return fmt.Errorf("set output mode: %w", err)
+	}
+	if err := os.Rename(name, path); err != nil {
+		return fmt.Errorf("replace output: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
+// normalizeArgs accepts the common -O0/-O1 spelling in addition to -O=0.
+func normalizeArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for _, arg := range args {
+		if len(arg) > 2 && (strings.HasPrefix(arg, "-O") || strings.HasPrefix(arg, "--O")) &&
+			arg[len(arg)-1] >= '0' && arg[len(arg)-1] <= '9' && !strings.Contains(arg, "=") {
+			prefix := "-O="
+			if strings.HasPrefix(arg, "--O") {
+				prefix = "--O="
+			}
+			arg = prefix + arg[len(arg)-1:]
+		}
+		out = append(out, arg)
+	}
+	return out
+}
+
+func usage(w io.Writer) {
+	host := defaultTarget()
+	if host == "" {
+		host = "none"
+	}
+	fmt.Fprintf(w, `Usage: qbe-go [options] <input.ssa | ->
+
+Compile QBE SSA to assembly. Use "-" as the input path to read stdin.
+
+Options:
+  -o path       output file, or - for stdout (default: stdout)
+  -t target     target: arm64_apple, arm64, amd64 (default: %s)
+  -O0           disable optimizations
+  -O1           enable optimizations (default)
+  -g            emit source line debug directives (ARM64)
+  -dump-ir      dump IR after each pipeline stage to stderr
+  -targets      list available targets and exit
+  -version      print version and exit
+  -h, -help     show this help
+
+Examples:
+  qbe-go -t amd64 -o add.s add.ssa
+  cat add.ssa | qbe-go -t amd64 -o -
+`, host)
 }
