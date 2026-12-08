@@ -46,6 +46,7 @@ jobs:
           mkdir -p "$dir"
           go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o "$dir/qbe-go" ./cmd/qbe-go
           cp README.md LICENSE CHANGELOG.md "$dir/"
+          cp -R docs "$dir/"
           tar -czf "${dir}.tar.gz" "$dir"
           "./$dir/qbe-go" -version
       - name: Upload archive

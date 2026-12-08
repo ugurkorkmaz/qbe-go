@@ -2,7 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.13.1] - 2026-12-09
+
+This patch release focuses on compile-time efficiency, CI hardening, and
+documentation. It cuts legacy BF compile work to roughly 1.5x C QBE, pins all
+GitHub Actions to commit SHAs, and reorganizes the README into a focused landing
+page with detailed guides under `docs/`.
+
+### Added
+
+- Compile-time benchmarks for the large legacy `_bf99` and `_bfmandel` inputs.
+- `docs/architecture.md`, `docs/targets-and-abi.md`, `docs/testing.md`,
+  `docs/performance.md`, `docs/library.md`, and `docs/compatibility.md` for
+  detailed reference material.
 
 ### Changed
 
@@ -10,6 +22,14 @@ All notable changes to this project will be documented in this file.
   avoiding O(blocks*temps) SSA rename snapshots, reusing liveness/spill
   bitsets, allocating interference rows in one backing matrix, and scanning
   only uncolored groups during register coloring.
+- Reworked the README into a shorter, task-oriented introduction with a quick
+  start, target matrix, performance summary, and links to the detailed docs.
+- All GitHub Actions are pinned to commit SHAs. The local macOS runner is used
+  only for trusted same-repository PRs; fork and bot PRs use GitHub-hosted
+  macOS.
+
+### Fixed
+
 - `qbe-go -o /dev/null` is accepted again; output is discarded instead of
   failing during atomic-file setup.
 
