@@ -19,15 +19,18 @@ func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 	fmt.Fprintf(t.w(), ".type %s%s, @function\n", pfx, f.Name)
 	fmt.Fprintf(t.w(), "%s%s:\n", pfx, f.Name)
 
-	base := (f.FrameSize + 15) &^ 15
-	total := base + 8*len(f.CalleeSaved)
-	total = (total + 15) &^ 15
-	fmt.Fprintf(t.w(), "\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n")
-	if total > 0 {
-		fmt.Fprintf(t.w(), "\tsubq $%d, %%rsp\n", total)
+	frameSize := (f.FrameSize + 15) &^ 15
+	pad := 0
+	if len(f.CalleeSaved)%2 != 0 {
+		pad = 8
 	}
-	for i, reg := range f.CalleeSaved {
-		fmt.Fprintf(t.w(), "\tmovq %s, -%d(%%rbp)\n", t.asmReg(reg), base+8*(i+1))
+	stackSize := frameSize + pad
+	fmt.Fprintf(t.w(), "\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n")
+	if stackSize > 0 {
+		fmt.Fprintf(t.w(), "\tsubq $%d, %%rsp\n", stackSize)
+	}
+	for _, reg := range f.CalleeSaved {
+		fmt.Fprintf(t.w(), "\tpushq %s\n", t.asmReg(reg))
 	}
 
 	for i, b := range f.Blocks {
@@ -39,24 +42,27 @@ func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 		if i+1 < len(f.Blocks) {
 			next = f.Blocks[i+1]
 		}
-		t.emitJump(b, f, next, base)
+		t.emitJump(b, f, next, stackSize)
 	}
 	fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, f.Name, pfx, f.Name)
 	return t.err
 }
 
-func (t *AMD64Target) emitEpilogue(f *ir.Function, base int) {
-	for i, reg := range f.CalleeSaved {
-		fmt.Fprintf(t.w(), "\tmovq -%d(%%rbp), %s\n", base+8*(i+1), t.asmReg(reg))
+func (t *AMD64Target) emitEpilogue(f *ir.Function, stackSize int) {
+	for i := len(f.CalleeSaved) - 1; i >= 0; i-- {
+		fmt.Fprintf(t.w(), "\tpopq %s\n", t.asmReg(f.CalleeSaved[i]))
+	}
+	if stackSize > 0 {
+		fmt.Fprintf(t.w(), "\taddq $%d, %%rsp\n", stackSize)
 	}
 	fmt.Fprintf(t.w(), "\tleave\n\tret\n")
 }
 
-func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, base int) {
+func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stackSize int) {
 	switch b.Jmp.Type {
 	case ir.Jjmp:
 		if b.S1 == nil {
-			t.emitEpilogue(f, base)
+			t.emitEpilogue(f, stackSize)
 			return
 		}
 		if b.S1 == next {
@@ -95,7 +101,7 @@ func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, base
 				Arg: [3]ir.Ref{b.Jmp.Arg, ir.Undef, ir.Undef},
 			}, f)
 		}
-		t.emitEpilogue(f, base)
+		t.emitEpilogue(f, stackSize)
 	case ir.Jretc:
 		t.fail("amd64: aggregate returns are not supported")
 	default:

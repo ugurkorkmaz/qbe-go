@@ -14,7 +14,11 @@ func (t *AMD64Target) intOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch
 	case ir.RCon:
 		val := int64(f.Constants[r.Val].Val)
 		if cls == ir.Kl && (val < -2147483648 || val > 2147483647) {
-			fmt.Fprintf(t.w(), "\tmovabsq $%d, %s\n", f.Constants[r.Val].Val, scratch)
+			if f.Constants[r.Val].Val <= 0xffffffff {
+				fmt.Fprintf(t.w(), "\tmovl $%d, %s\n", uint32(val), reg32(scratch))
+			} else {
+				fmt.Fprintf(t.w(), "\tmovabsq $%d, %s\n", f.Constants[r.Val].Val, scratch)
+			}
 			return scratch
 		}
 		if cls == ir.Kl {
@@ -65,6 +69,16 @@ func scratch64(name string) string {
 		return "%r11"
 	case "%eax":
 		return "%rax"
+	}
+	return name
+}
+
+func reg32(name string) string {
+	switch name {
+	case "%r11":
+		return "%r11d"
+	case "%rax":
+		return "%eax"
 	}
 	return name
 }
