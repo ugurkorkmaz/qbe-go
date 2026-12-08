@@ -33,11 +33,8 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
 	pfx := t.symPrefix()
 	t.markSymbol(f.Name, f.Exported)
+	t.emitDebugFiles(f)
 	t.emitELFStackNote()
-	if t.Debug && !t.fileEmitted && t.SourceFile != "" {
-		fmt.Fprintf(t.w(), ".file 1 %q\n", t.SourceFile)
-		t.fileEmitted = true
-	}
 	if !t.Apple && f.Section != "" {
 		fmt.Fprintln(t.w(), asmfmt.ELFSection(f.Section, f.SectionFlags))
 	} else {
@@ -71,15 +68,14 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 
 		t.PendingCmp = nil
 		for _, ins := range b.Ins {
-			if t.Debug && t.fileEmitted && ins.Line != 0 {
-				fmt.Fprintf(t.w(), "\t.loc 1 %d 0\n", ins.Line)
-			}
+			t.emitInstructionDebug(f, ins)
 			t.emitIns(ins, f)
 		}
 		var next *ir.Block
 		if i+1 < len(f.Blocks) {
 			next = f.Blocks[i+1]
 		}
+		t.emitJumpDebug(f, b.Jmp)
 		t.emitJump(b, f, next)
 	}
 	if !t.Apple {
@@ -532,7 +528,7 @@ func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 
 // EmitData writes one global object using the target object format.
 func (t *ARM64Target) EmitData(d *ir.Data) {
-	t.markSymbol(d.Label, d.Exported)
+	t.markSymbol(d.Label, d.Exported || d.Common)
 	t.emitPlatformPreamble()
 	if t.Apple {
 		t.emitMachOData(d)

@@ -20,6 +20,7 @@ type ARM64Target struct {
 	PendingCmp       *ir.Instruction // comparison delayed for branch fusion
 	blitSeq          uint32          // unique labels for inline blit loops
 	fileEmitted      bool            // .file directive has been written
+	debugSeen        map[uint32]bool // emitted dbgfile ids
 	stackNoteEmitted bool            // ELF .note.GNU-stack has been written
 	varargSaveDist   int             // distance to AAPCS64 register save area
 	varargGP         int             // GP registers consumed by named parameters

@@ -46,6 +46,13 @@ type Parser struct {
 	retTy      int // type index for an aggregate return, or -1
 	retVoid    bool
 
+	// Debug metadata for the current function.
+	debugFiles  []string
+	debugFile   uint32
+	debugLine   uint32
+	debugColumn uint32
+	hasDebugLoc bool
+
 	err error
 }
 
@@ -116,10 +123,10 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 		}
 	}()
 
-	var exported, thread bool
+	var exported, thread, common bool
 	var section, sectionFlags string
 	reset := func() {
-		exported, thread = false, false
+		exported, thread, common = false, false, false
 		section, sectionFlags = "", ""
 	}
 	for p.tok.Kind != TokEOF {
@@ -128,20 +135,20 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 			exported = true
 			p.next()
 		case TokFunction:
-			if thread {
-				p.failf("only data may have thread linkage")
+			if thread || common {
+				p.failf("only data may have thread/common linkage")
 			}
 			f := p.parseFunction(exported)
 			f.Section, f.SectionFlags = section, sectionFlags
 			funcs = append(funcs, f)
 			reset()
 		case TokData:
-			p.parseData(exported, thread)
+			p.parseData(exported, thread, common)
 			d := p.data[len(p.data)-1]
 			d.Section, d.SectionFlags = section, sectionFlags
 			reset()
 		case TokType:
-			if exported || thread || section != "" {
+			if exported || thread || common || section != "" {
 				p.failf("type definition cannot have linkage")
 			}
 			p.parseTypeDef()
@@ -161,9 +168,11 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 				p.next()
 			case "dbgfile":
 				p.next()
+				name := p.tok
 				p.expect(TokString)
+				p.addDebugFile(name.Val)
 			case "common":
-				// QBE common symbols are accepted as ordinary data for now.
+				common = true
 				p.next()
 			default:
 				p.failf("unexpected top-level token %v (%q)", p.tok.Kind, p.tok.Val)
@@ -176,6 +185,22 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 		f.Types = append([]ir.Type(nil), p.types...)
 	}
 	return funcs
+}
+
+// addDebugFile interns a dbgfile path and makes it the current debug file.
+func (p *Parser) addDebugFile(name string) {
+	for i, path := range p.debugFiles {
+		if path == name {
+			p.debugFile = uint32(i + 1)
+			return
+		}
+	}
+	p.debugFiles = append(p.debugFiles, name)
+	p.debugFile = uint32(len(p.debugFiles))
+}
+
+func (p *Parser) debugLoc() ir.DebugLoc {
+	return ir.DebugLoc{File: p.debugFile, Line: p.debugLine, Column: p.debugColumn}
 }
 
 // GetGlobals returns symbol names ordered by their RSym index.
@@ -291,6 +316,7 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 	f.RetTy = retTy
 	f.RetVoid = retCls == ir.Kx && retTy < 0
 	f.Variadic = variadic
+	f.DebugFiles = append([]string(nil), p.debugFiles...)
 	return f
 }
 
@@ -429,6 +455,12 @@ func (p *Parser) parseInstruction() {
 			if block.Ins[i].Line == 0 {
 				block.Ins[i].Line = uint32(line)
 			}
+			if p.hasDebugLoc {
+				block.Ins[i].Debug = p.debugLoc()
+			}
+		}
+		if p.hasDebugLoc && block.Jmp.Type != ir.Jxxx {
+			block.Jmp.Debug = p.debugLoc()
 		}
 	}()
 
@@ -576,13 +608,14 @@ func (p *Parser) parseInstruction() {
 		p.currentBlock().Jmp = ir.Jump{Type: ir.Jhlt}
 		return
 	case "dbgloc":
-		// Debug locations are ignored by the current emitter.
 		p.next()
-		p.expect(TokNumber)
+		p.debugLine = uint32(p.parseUint())
+		p.debugColumn = 0
 		if p.tok.Kind == TokComma {
 			p.next()
-			p.expect(TokNumber)
+			p.debugColumn = uint32(p.parseUint())
 		}
+		p.hasDebugLoc = true
 		return
 	}
 
@@ -1067,7 +1100,7 @@ func (p *Parser) layoutType(idx int) {
 //
 //	data $s = { b "hello", b 0 }
 //	thread data $counter = align 4 { w 0 }
-func (p *Parser) parseData(exported bool, thread bool) {
+func (p *Parser) parseData(exported bool, thread bool, common bool) {
 	p.expect(TokData)
 	nameTok := p.tok
 	p.expect(TokGlobal)
@@ -1084,7 +1117,7 @@ func (p *Parser) parseData(exported bool, thread bool) {
 	}
 	p.expect(TokLBrace)
 
-	d := &ir.Data{Label: nameTok.Val, Exported: exported, Thread: thread, Align: align}
+	d := &ir.Data{Label: nameTok.Val, Exported: exported, Thread: thread, Common: common, Align: align}
 	for p.tok.Kind != TokRBrace {
 		if p.tok.Kind == TokEOF {
 			p.failf("unexpected end of file in data definition")
@@ -1138,6 +1171,14 @@ func (p *Parser) parseData(exported bool, thread bool) {
 		}
 	}
 	p.expect(TokRBrace)
+	if common {
+		if thread {
+			p.failf("common data cannot be thread-local")
+		}
+		if _, ok := d.CommonSize(); !ok {
+			p.failf("common data must be entirely zero-initialized")
+		}
+	}
 	p.data = append(p.data, d)
 }
 

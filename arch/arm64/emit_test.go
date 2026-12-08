@@ -434,6 +434,30 @@ func TestELFSectionsAndSymbolTypes(t *testing.T) {
 	assertContains(t, asm, ".size tlsv, .-tlsv")
 }
 
+func TestCommonDataDirectives(t *testing.T) {
+	var buf bytes.Buffer
+	tgt := &arm64.ARM64Target{}
+	tgt.Out = &buf
+	tgt.EmitData(&ir.Data{
+		Label:  "zero",
+		Common: true,
+		Align:  16,
+		Items:  []ir.DataItem{{Type: "z", Value: 32}},
+	})
+	assertContains(t, buf.String(), ".comm zero,32,16")
+
+	buf.Reset()
+	apple := &arm64.ARM64Target{Apple: true}
+	apple.Out = &buf
+	apple.EmitData(&ir.Data{
+		Label:  "zero",
+		Common: true,
+		Align:  16,
+		Items:  []ir.DataItem{{Type: "z", Value: 32}},
+	})
+	assertContains(t, buf.String(), ".comm _zero,32,4")
+}
+
 func TestAppleSymbolPrefix(t *testing.T) {
 	b := builder.NewBuilder("sym")
 	b.Block("start")

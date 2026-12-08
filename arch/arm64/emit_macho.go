@@ -44,6 +44,15 @@ func (t *ARM64Target) emitMachOTlsAddr(ins ir.Instruction, f *ir.Function) {
 // @TLVPPAGE resolves the descriptor when code takes the variable's address.
 func (t *ARM64Target) emitMachOData(d *ir.Data) {
 	pfx := t.symPrefix()
+	if d.Common {
+		size, _ := d.CommonSize()
+		align := d.Align
+		if align == 0 {
+			align = 8
+		}
+		fmt.Fprintf(t.w(), ".comm %s%s,%d,%d\n", pfx, d.Label, size, asmfmt.AlignLog2(align))
+		return
+	}
 	if d.Thread {
 		fmt.Fprintf(t.w(), ".section __DATA,__thread_vars,thread_local_variables\n")
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)

@@ -47,6 +47,15 @@ func (t *ARM64Target) emitELFTlsAddr(ins ir.Instruction, f *ir.Function) {
 // objects use .tdata and the %tls_object symbol type.
 func (t *ARM64Target) emitELFData(d *ir.Data) {
 	pfx := t.symPrefix()
+	if d.Common {
+		size, _ := d.CommonSize()
+		align := d.Align
+		if align == 0 {
+			align = 8
+		}
+		fmt.Fprintf(t.w(), ".comm %s%s,%d,%d\n", pfx, d.Label, size, align)
+		return
+	}
 	if d.Thread {
 		if d.Section != "" {
 			fmt.Fprintln(t.w(), asmfmt.ELFSection(d.Section, d.SectionFlags))

@@ -15,6 +15,7 @@ func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 	t.fpOrder = t.fpOrder[:0]
 	t.fpSeq = 0
 	t.markSymbol(f.Name, f.Exported)
+	t.emitDebugFiles(f)
 	pfx := ""
 	fmt.Fprintf(t.w(), ".section .note.GNU-stack,\"\",@progbits\n")
 	if f.Section != "" {
@@ -60,12 +61,14 @@ func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 			if fused != nil && &b.Ins[j] == fused {
 				continue
 			}
+			t.emitInstructionDebug(f, b.Ins[j])
 			t.emitIns(b.Ins[j], f)
 		}
 		var next *ir.Block
 		if i+1 < len(f.Blocks) {
 			next = f.Blocks[i+1]
 		}
+		t.emitJumpDebug(f, b.Jmp)
 		t.emitJump(b, f, next, stackSize, useFrame, fused)
 	}
 	fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, f.Name, pfx, f.Name)
@@ -247,6 +250,15 @@ func dataLabel(pfx string, item ir.DataItem) string {
 }
 
 func (t *AMD64Target) emitData(d *ir.Data) {
+	if d.Common {
+		size, _ := d.CommonSize()
+		align := d.Align
+		if align == 0 {
+			align = 8
+		}
+		fmt.Fprintf(t.w(), ".comm %s,%d,%d\n", d.Label, size, align)
+		return
+	}
 	if d.Section != "" {
 		fmt.Fprintln(t.w(), asmfmt.ELFSection(d.Section, d.SectionFlags))
 	} else if d.Thread {
@@ -296,6 +308,6 @@ func (t *AMD64Target) emitData(d *ir.Data) {
 }
 
 func (t *AMD64Target) EmitData(d *ir.Data) {
-	t.markSymbol(d.Label, d.Exported)
+	t.markSymbol(d.Label, d.Exported || d.Common)
 	t.emitData(d)
 }

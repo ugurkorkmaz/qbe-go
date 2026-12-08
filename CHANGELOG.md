@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `common data` definitions now emit real `.comm` symbols with the QBE
+  zero-initialization and alignment rules, including Mach-O's log2 alignment
+  encoding.
+- `dbgfile`/`dbgloc` metadata is carried through the IR and emitted as
+  `.file`/`.loc` directives on ARM64 and AMD64; `-g` source-line output is also
+  available on AMD64.
+
+### Fixed
+
+- Debug metadata is preserved from QBE input instead of being discarded during
+  parsing.
+
 ## [v0.12.0] - 2026-12-08
 
 This release completes the Hare frontend integration. QBE-Go now compiles the

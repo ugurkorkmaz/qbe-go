@@ -32,6 +32,7 @@ type Function struct {
 	SectionFlags string
 	Start        *Block
 	Blocks       []*Block // reverse postorder after FillRPO
+	DebugFiles   []string // dbgfile paths indexed by DebugLoc.File-1
 
 	Temps     []Temporary
 	Constants []Constant

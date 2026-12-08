@@ -46,6 +46,12 @@ func ELFSection(name, flags string) string {
 // Align returns a .p2align directive for a byte alignment. Zero means QBE's
 // default data alignment of eight bytes.
 func Align(align uint64) string {
+	return fmt.Sprintf(".p2align %d", AlignLog2(align))
+}
+
+// AlignLog2 returns the base-2 exponent for a byte alignment. Zero selects
+// QBE's default data alignment of eight bytes.
+func AlignLog2(align uint64) int {
 	if align == 0 {
 		align = 8
 	}
@@ -53,5 +59,19 @@ func Align(align uint64) string {
 	for uint64(1)<<log < align {
 		log++
 	}
-	return fmt.Sprintf(".p2align %d", log)
+	return log
+}
+
+// FileDirective formats a DWARF .file directive.
+func FileDirective(id uint32, path string) string {
+	return fmt.Sprintf(".file %d %s", id, QuoteString(path))
+}
+
+// LocDirective formats a DWARF .loc directive. A zero column is omitted, as
+// in QBE's own debug emission.
+func LocDirective(file, line, column uint32) string {
+	if column == 0 {
+		return fmt.Sprintf(".loc %d %d", file, line)
+	}
+	return fmt.Sprintf(".loc %d %d %d", file, line, column)
 }

@@ -29,3 +29,15 @@ func TestELFSectionAndAlign(t *testing.T) {
 		t.Fatalf("align 16 = %s", got)
 	}
 }
+
+func TestFileAndLocDirectives(t *testing.T) {
+	if got := FileDirective(1, "source.c"); got != `.file 1 "source.c"` {
+		t.Fatalf("file directive = %s", got)
+	}
+	if got := LocDirective(1, 10, 0); got != ".loc 1 10" {
+		t.Fatalf("loc directive = %s", got)
+	}
+	if got := LocDirective(1, 10, 5); got != ".loc 1 10 5" {
+		t.Fatalf("loc directive = %s", got)
+	}
+}
