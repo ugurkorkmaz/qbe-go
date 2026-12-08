@@ -2,21 +2,39 @@ package arch
 
 import "github.com/ugurkorkmaz/qbe-go/ir"
 
+// RegConfig describes the target's physical register files and policies used
+// by the generic register allocator and spiller. Register IDs must fit in a
+// uint64 bitmask.
+type RegConfig struct {
+	// GPRMask and FPRMask select the two register files.
+	GPRMask uint64
+	FPRMask uint64
+	// CallerSaved and CallArgs model call clobbers and implicit argument
+	// registers. CalleeSaved is used to restrict values live across calls.
+	CallerSaved uint64
+	CallArgs    uint64
+	CalleeSaved uint64
+	// GPRAllocOrder and FPRAllocOrder are preference orders for coloring.
+	GPRAllocOrder []int
+	FPRAllocOrder []int
+	// GPRSpillLimit and FPRSpillLimit are per-block pressure limits used by
+	// the spiller. CallLive* cap values kept in callee-saved registers
+	// across calls on small functions.
+	GPRSpillLimit int
+	FPRSpillLimit int
+	CallLiveGPR   int
+	CallLiveFPR   int
+}
+
 // Target represents an architecture-specific backend.
 //
-// Register IDs are target-specific. GPR0/FPR0 give the first ID of each
-// register file; NGPR/NFPR give the number of registers in each file.
+// Register IDs are target-specific and must fit in a uint64 bitmask. Registers
+// describes the register files and allocation policies.
 type Target interface {
 	// Name is the CLI target name, for example "arm64_apple".
 	Name() string
-	// GPR0 is the first general-purpose register ID.
-	GPR0() int
-	// NGPR is the number of general-purpose registers.
-	NGPR() int
-	// FPR0 is the first floating-point register ID.
-	FPR0() int
-	// NFPR is the number of floating-point registers.
-	NFPR() int
+	// Registers describes the target's physical register configuration.
+	Registers() RegConfig
 	// RegName formats a register ID for assembly output.
 	RegName(r int) string
 	// Simplify applies target-specific peepholes before generic

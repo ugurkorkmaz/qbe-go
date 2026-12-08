@@ -1209,8 +1209,8 @@ field-sensitive points-to analysis.
 ### How do I add a new backend?
 
 Implement the `arch.Target` interface and wire it into `main.go`. The interface
-covers register naming, ABI lowering, function emission, and data emission.
-`arch/amd64` is a starting stub.
+covers register configuration (`Registers`), register naming, ABI lowering,
+function emission, and data emission. `arch/amd64` is a starting stub.
 
 ### Why are runtime tests opt-in?
 

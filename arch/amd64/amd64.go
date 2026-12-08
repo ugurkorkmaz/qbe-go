@@ -3,6 +3,7 @@ package amd64
 import (
 	"fmt"
 
+	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -55,6 +56,26 @@ func (t *AMD64Target) GPR0() int    { return RAX }
 func (t *AMD64Target) NGPR() int    { return 16 }
 func (t *AMD64Target) FPR0() int    { return XMM0 }
 func (t *AMD64Target) NFPR() int    { return 8 }
+
+func (t *AMD64Target) Registers() arch.RegConfig {
+	return arch.RegConfig{
+		GPRMask: 1<<16 - 1,
+		FPRMask: 0xff << 16,
+		CallerSaved: (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6) | (1 << 7) |
+			(1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (0xff << 16),
+		CallArgs: (1 << 1) | (1 << 2) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9) |
+			(0xff << 16),
+		CalleeSaved: (1 << 3) | (1 << 5) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15),
+		GPRAllocOrder: []int{
+			0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 12, 13, 14, 15,
+		},
+		FPRAllocOrder: []int{16, 17, 18, 19, 20, 21, 22, 23},
+		GPRSpillLimit: 12,
+		FPRSpillLimit: 8,
+		CallLiveGPR:   2,
+		CallLiveFPR:   2,
+	}
+}
 
 func (t *AMD64Target) RegName(r int) string {
 	if r >= 0 && r < 16 {

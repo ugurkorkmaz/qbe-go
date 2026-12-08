@@ -25,17 +25,9 @@ func Spill(f *ir.Function, target arch.Target) {
 
 	analysis.FillLoop(f)
 	analysis.FillCost(f)
+	regs := target.Registers()
 
-	const allocGPR = 22
-	const allocFPR = 28
-	// Keep only a small number of call-live values in callee-saved registers.
-	// Spilling the rest usually beats saving/restoring a wider callee-saved
-	// set for small functions; the cost-based excess pass still keeps hot
-	// values when there are many.
-	const callLiveGPR = 2
-	const callLiveFPR = 2
-
-	spillCallLiveOverflow(f, callLiveGPR, callLiveFPR)
+	spillCallLiveOverflow(f, regs.CallLiveGPR, regs.CallLiveFPR)
 
 	masks := [2]util.BitSet{
 		util.NewBitSet(f.NTmp),
@@ -49,14 +41,14 @@ func Spill(f *ir.Function, target arch.Target) {
 		}
 	}
 
-	spillBoundaryPressure(f, masks, [2]int{allocGPR, allocFPR})
+	spillBoundaryPressure(f, masks, [2]int{regs.GPRSpillLimit, regs.FPRSpillLimit})
 
 	for i := len(f.Blocks) - 1; i >= 0; i-- {
 		b := f.Blocks[i]
 		live := util.NewBitSet(f.NTmp)
 		live.Copy(b.Out)
-		limit(f, live, masks[0], allocGPR)
-		limit(f, live, masks[1], allocFPR)
+		limit(f, live, masks[0], regs.GPRSpillLimit)
+		limit(f, live, masks[1], regs.FPRSpillLimit)
 		b.Out.Copy(live)
 
 		for j := len(b.Ins) - 1; j >= 0; j-- {
@@ -69,8 +61,8 @@ func Spill(f *ir.Function, target arch.Target) {
 					live.Set(arg.Val)
 				}
 			}
-			limit(f, live, masks[0], allocGPR)
-			limit(f, live, masks[1], allocFPR)
+			limit(f, live, masks[0], regs.GPRSpillLimit)
+			limit(f, live, masks[1], regs.FPRSpillLimit)
 		}
 		b.In.Copy(live)
 	}

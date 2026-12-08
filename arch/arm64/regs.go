@@ -1,6 +1,10 @@
 package arm64
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/ugurkorkmaz/qbe-go/arch"
+)
 
 // Register IDs are consecutive: X0..X30, SP, then V0..V31.
 // The first 32 IDs are GPRs; V0 starts at 32. This convention is shared by
@@ -107,3 +111,34 @@ func (t *ARM64Target) RegName(r int) string {
 	}
 	return fmt.Sprintf("reg%d", r)
 }
+
+// Registers returns the AAPCS64 register configuration used by the generic
+// allocator and spiller.
+func (t *ARM64Target) Registers() arch.RegConfig {
+	return arch.RegConfig{
+		GPRMask:       1<<32 - 1,
+		FPRMask:       ^uint64(1<<32 - 1),
+		CallerSaved:   (1<<19 - 1) | (0xff << 32) | (0xffff << 48),
+		CallArgs:      (1<<10 - 1) | (0xff << 32),
+		CalleeSaved:   ((1<<10)-1)<<19 | ((1<<8)-1)<<40,
+		GPRAllocOrder: gprAllocOrder,
+		FPRAllocOrder: fprAllocOrder,
+		GPRSpillLimit: 22,
+		FPRSpillLimit: 28,
+		CallLiveGPR:   2,
+		CallLiveFPR:   2,
+	}
+}
+
+var (
+	gprAllocOrder = []int{
+		8, 9, 10, 11, 12, 13,
+		0, 1, 2, 3, 4, 5, 6, 7,
+		19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+	}
+	fprAllocOrder = []int{
+		48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
+		32, 33, 34, 35, 36, 37, 38, 39,
+		40, 41, 42, 43, 44, 45, 46, 47,
+	}
+)

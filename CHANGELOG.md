@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Register allocation and spilling now obtain register-file masks, allocation
+  order, callee-saved sets, call clobbers, and spill limits from
+  `arch.Target.Registers` instead of ARM64 constants in generic codegen.
+
 ## [v0.7.1] - 2026-12-08
 
 This patch improves generated ARM64 code: small add/sub immediates fold into
