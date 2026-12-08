@@ -23,6 +23,16 @@ Runtime behavior is covered by the opt-in harness in `../test`:
 QBE_RUNTIME=1 go test ./test -run TestOriginalRuntime -v
 ```
 
+Performance ceilings are checked by the developer CLI:
+
+```sh
+go run ./cmd/qbe-dev bench budget -qbe /path/to/qbe
+```
+
+This compares corpus `.text` size and compile work with C QBE and fails when a
+ceiling is exceeded. See `../docs/performance.md` for the default budgets and
+the CI integration.
+
 The benchmark workloads used during optimization were:
 
 - `sum`: a hot integer loop.

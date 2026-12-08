@@ -21,6 +21,34 @@ go run ./cmd/qbe-dev bench all    -qbe /opt/homebrew/bin/qbe
 Useful flags include `-iters`, `-target`, `-qbe-go`, and `-cc`. Run
 `go run ./cmd/qbe-dev bench <command> -h` for details.
 
+## CI performance budget
+
+`bench budget` turns the measurements into a regression gate. It compares the
+corpus `.text` total and compile work against C QBE and fails when a ceiling is
+exceeded:
+
+```sh
+go run ./cmd/qbe-dev bench budget -qbe /path/to/qbe
+```
+
+Default ceilings:
+
+| Check | Default |
+|---|---:|
+| Corpus `.text` ratio | **1.05x** |
+| Normal SSA compile work | **2.00x** |
+| `_bf99` compile work | **2.40x** |
+| `_bfmandel` compile work | **2.40x** |
+
+The compile-work check uses child-process CPU time and alternates Go and C QBE
+runs. That makes the ratio much less sensitive to scheduler noise than wall
+time. The size check is deterministic.
+
+CI runs the full budget on the macOS ARM64 job. The Linux AMD64 job runs the
+size-only check (`-skip-time`) because shared-runner timing is less stable.
+Override any ceiling with `-max-size`, `-max-normal`, `-max-bf99`, or
+`-max-bfmandel`; use `-skip-size` or `-skip-time` for focused runs.
+
 The Go microbenchmarks are in `bench/`:
 
 ```sh

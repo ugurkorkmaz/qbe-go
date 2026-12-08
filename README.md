@@ -355,8 +355,10 @@ compilation. Runtime tests add real execution, including cproc and Hare
 integration when their binaries are available.
 
 CI runs five required checks: macOS ARM64, Linux ARM64, Linux build/AMD64,
-fuzz smoke, and coverage. See [`docs/testing.md`](docs/testing.md) for corpus
-details, integration commands, fuzzing, and the CI/release workflow.
+fuzz smoke, and coverage. The macOS check includes a performance budget for
+corpus size and compile work; the Linux check enforces the AMD64 size budget.
+See [`docs/testing.md`](docs/testing.md) for corpus details, integration
+commands, fuzzing, and the CI/release workflow.
 
 ## Benchmarks
 
@@ -367,13 +369,15 @@ developer CLI compares QBE-Go against a C QBE binary without shell helpers:
 go run ./cmd/qbe-dev bench size -qbe /opt/homebrew/bin/qbe
 go run ./cmd/qbe-dev bench time -qbe /opt/homebrew/bin/qbe
 go run ./cmd/qbe-dev bench runtime -qbe /opt/homebrew/bin/qbe
+go run ./cmd/qbe-dev bench budget -qbe /opt/homebrew/bin/qbe
 go run ./cmd/qbe-dev bench all -qbe /opt/homebrew/bin/qbe
 ```
 
 `bench size` reads object sizes directly from ELF/Mach-O files. `bench time`
 reports median wall time and compile work after subtracting the empty-function
 startup floor. `bench runtime` checks output parity and reports child-process
-CPU time. Run `go run ./cmd/qbe-dev bench <command> -h` for flags.
+CPU time. `bench budget` enforces the CI ceilings for corpus size and compile
+work. Run `go run ./cmd/qbe-dev bench <command> -h` for flags.
 
 ## How QBE-Go compares
 
