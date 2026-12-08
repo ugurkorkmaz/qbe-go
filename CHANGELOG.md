@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.8.1] - 2026-12-08
+
+This patch fixes two robustness issues found after the v0.8.0 release. The
+spill reload cache is bounded so high-pressure loops stay colorable, and SCCP
+lattice states only move upward so non-SSA cyclic definitions terminate. The
+upstream `_chacha20` and `_gcm2` stress inputs now compile and assemble on
+both backends.
+
+### Fixed
+
+- The spill pass bounds block-local reload caching per register class, so
+  spilled values cannot defeat the pressure limit and leave the graph
+  uncolorable. This fixes AMD64 compilation of `_chacha20.ssa`.
+- SCCP merges new lattice states with the current state, keeping values on the
+  `Top -> Con -> Bot` lattice. Non-SSA self-redefinitions such as
+  `%x = add %x, 1` no longer loop forever; `_gcm2.ssa` is compile-tested.
+
 ## [v0.8.0] - 2026-12-08
 
 This release promotes the experimental AMD64 backend to a corpus-validated
