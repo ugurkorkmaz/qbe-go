@@ -202,6 +202,123 @@ export function w $main() {
 	}
 }
 
+func TestAggregateReturnAndParam(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `type :pair = { w, w }
+type :fs = { s, s }
+function :pair $mkpair(w %a, w %b) {
+@start
+	%p =l alloc8 8
+	storew %a, %p
+	%p4 =l add %p, 4
+	storew %b, %p4
+	ret %p
+}
+function w $pairsum(:pair %p) {
+@start
+	%a =w loadw %p
+	%p4 =l add %p, 4
+	%b =w loadw %p4
+	%s =w add %a, %b
+	ret %s
+}
+function :fs $mkfs(s %a, s %b) {
+@start
+	%p =l alloc8 8
+	stores %a, %p
+	%p4 =l add %p, 4
+	stores %b, %p4
+	ret %p
+}
+function w $fssum(:fs %p) {
+@start
+	%a =s loads %p
+	%p4 =l add %p, 4
+	%b =s loads %p4
+	%s =s add %a, %b
+	%r =w stosi %s
+	ret %r
+}
+export function w $main() {
+@start
+	%p =:pair call $mkpair(w 20, w 22)
+	%r0 =w call $pairsum(:pair %p)
+	%fa =s copy s_1.5
+	%fb =s copy s_2.5
+	%q =:fs call $mkfs(s %fa, s %fb)
+	%r1 =w call $fssum(:fs %q)
+	%r =w add %r0, %r1
+	ret %r
+}
+`
+	if code := runSSA(t, src); code != 46 {
+		t.Fatalf("expected exit 46, got %d", code)
+	}
+}
+
+func TestVarargs(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `function w $sum(w %n, ...) {
+@start
+	%vp =l alloc8 32
+	vastart %vp
+	%a =w vaarg %vp
+	%b =w vaarg %vp
+	%c =w vaarg %vp
+	%s0 =w add %a, %b
+	%s1 =w add %s0, %c
+	%s2 =w add %s1, %n
+	ret %s2
+}
+function w $dsum(w %n, ...) {
+@start
+	%vp =l alloc8 32
+	vastart %vp
+	%a =d vaarg %vp
+	%b =d vaarg %vp
+	%s =d add %a, %b
+	%r =w dtosi %s
+	ret %r
+}
+export function w $main() {
+@start
+	%r0 =w call $sum(w 7, ... w 10, w 12, w 13)
+	%da =d copy d_1.5
+	%db =d copy d_2.5
+	%r1 =w call $dsum(w 1, ... d %da, d %db)
+	%r =w add %r0, %r1
+	ret %r
+}
+`
+	if code := runSSA(t, src); code != 46 {
+		t.Fatalf("expected exit 46, got %d", code)
+	}
+}
+
+func TestTLS(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `thread data $x = { w 41 }
+export function w $main() {
+@start
+	%a =l add thread $x, 0
+	%v =w load %a
+	%v1 =w add %v, 1
+	storew %v1, thread $x
+	%r =w loadw thread $x
+	ret %r
+}
+`
+	if code := runSSA(t, src); code != 42 {
+		t.Fatalf("expected exit 42, got %d", code)
+	}
+}
+
 func TestScalarMemory(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler available")

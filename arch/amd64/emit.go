@@ -104,9 +104,17 @@ func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, base
 }
 
 func (t *AMD64Target) emitData(d *ir.Data) {
-	fmt.Fprintf(t.w(), ".data\n")
-	if d.Exported {
-		fmt.Fprintf(t.w(), ".globl %s\n", d.Label)
+	if d.Thread {
+		fmt.Fprintf(t.w(), ".section .tdata,\"awT\",@progbits\n")
+		if d.Exported {
+			fmt.Fprintf(t.w(), ".globl %s\n", d.Label)
+		}
+		fmt.Fprintf(t.w(), ".type %s, @tls_object\n", d.Label)
+	} else {
+		fmt.Fprintf(t.w(), ".data\n")
+		if d.Exported {
+			fmt.Fprintf(t.w(), ".globl %s\n", d.Label)
+		}
 	}
 	fmt.Fprintf(t.w(), ".p2align 3\n%s:\n", d.Label)
 	for _, item := range d.Items {

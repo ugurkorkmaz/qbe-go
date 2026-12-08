@@ -6,9 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Scalar Linux/System V AMD64 target spike (`-t amd64`): integer/float
-  operations, stack arguments, memory, branches, direct calls, and basic
-  runtime tests.
+- Linux/System V AMD64 target (`-t amd64`): scalar integer/float operations,
+  SysV aggregate arguments and returns (register and memory), variadic
+  functions (`vastart`/`vaarg`), local-exec TLS, stack arguments, indirect
+  calls, conversions, blits, and the upstream QBE corpus.
 
 ### Changed
 
@@ -16,7 +17,11 @@ All notable changes to this project will be documented in this file.
   order, callee-saved sets, call clobbers, and spill limits from
   `arch.Target.Registers` instead of ARM64 constants in generic codegen.
 - The AMD64 backend is split into focused files (`target`, `regs`, `abi`,
-  `emit`, `emit_ins`, `isel`), matching the ARM64 layout.
+  `abi_agg`, `emit`, `emit_ins`, `isel`), matching the ARM64 layout.
+- AMD64 call arguments are staged through the outgoing stack area so parallel
+  moves and indirect call targets cannot be clobbered by ABI register setup.
+  Float values live across calls spill because System V has no callee-saved
+  XMM registers.
 
 ### Fixed
 

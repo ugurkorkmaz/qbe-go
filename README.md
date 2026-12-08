@@ -79,9 +79,9 @@ approachable:
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Secondary target** | `linux/arm64`, target name `arm64` (ELF/AAPCS64) |
-| **Experimental target** | `linux/amd64`, scalar System V subset (`amd64`) |
+| **Experimental target** | `linux/amd64`, System V subset (`amd64`) |
 | **Input** | QBE `.ssa` text or the Go builder API |
-| **Output** | ARM64 assembly (Mach-O on Apple, ELF on Linux) |
+| **Output** | ARM64 assembly (Mach-O/ELF) and Linux AMD64 assembly (ELF) |
 | **Dependencies** | Go standard library only |
 | **C compiler** | Only needed to assemble/link tests and generated programs |
 | **License** | Apache 2.0 |
@@ -96,7 +96,7 @@ The primary supported path is Apple ARM64; Linux ARM64 uses the same backend wit
 |---|---|---|
 | macOS on Apple Silicon | `arm64_apple` | **Primary target.** Compiled, assembled, and runtime-tested. |
 | Linux on ARM64 | `arm64` | ELF/AAPCS64 target. Compiled, assembled, and runtime-tested on `ubuntu-24.04-arm`. |
-| Linux on x86_64 | `amd64` | Scalar System V spike. Scalar integer/float, stack arguments, control flow, memory, and direct calls are tested; full QBE coverage is future work. |
+| Linux on x86_64 | `amd64` | **Experimental System V target.** Scalar values, aggregates, stack arguments, variadic functions, local-exec TLS, indirect calls, and the upstream corpus compile, assemble, and run on x86_64. External TLS/shared-library edge cases and Windows remain future work. |
 | Other architectures | — | Not implemented. |
 
 The backend covers:
@@ -112,6 +112,9 @@ The backend covers:
 - Constant-size and dynamic `alloc`.
 - Original QBE aggregate/memory tests (`abi1`–`abi9`, `mem1`–`mem3`) plus
   selected extension tests (`env`, `tls`, `vararg1`, `vararg2`).
+- Linux/System V AMD64: scalar integer/float calls, SysV aggregate
+  classification (register and memory), `sret` returns, variadic functions,
+  local-exec TLS, `blit`, conversions, and `env`.
 
 Known exclusions and deliberate limitations are listed in
 [Limitations and Roadmap](#limitations-and-roadmap).
@@ -889,7 +892,7 @@ pull request and all five checks before merge:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   a benchmark smoke run, and the opt-in runtime suites.
-- **Linux build:** `go vet`, the platform-independent suite, and scalar AMD64
+- **Linux build:** `go vet`, the platform-independent suite, and AMD64
   compile/assemble/runtime tests on x86_64.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
   regalloc, frontend, and runtime suites on native ARM64 hardware.
@@ -1029,7 +1032,7 @@ temporaries that actually occur in the IR.
 | `codegen/` | Spilling and register allocation. |
 | `arch/` | Target interface and architecture implementations. |
 | `arch/arm64/` | ARM64 lowering, AAPCS64 ABI, peepholes, and assembly emission. |
-| `arch/amd64/` | Scalar Linux/System V AMD64 target spike. |
+| `arch/amd64/` | Experimental Linux/System V AMD64 target. |
 | `test/` | Upstream-derived `.ssa` corpus and safe test harness. |
 | `test/harness/` | Shared compile/assemble/run support for integration tests. |
 | `test/semantic/` | Deterministic random programs with an expected-result oracle. |
@@ -1075,10 +1078,10 @@ users can replace any stage while keeping the rest of the pipeline intact.
 - **Linux ARM64 is newly validated.** macOS remains the primary, most
   battle-tested target. Linux coverage focuses on the curated QBE corpus;
   PIE/shared-library edge cases and distro/toolchain combinations are narrower.
-- **AMD64 is a scalar spike.** Linux/System V integer/float, stack-argument,
-  memory, branch, and direct-call paths are covered by basic tests; aggregates,
-  variadics, TLS, dynamic allocation, and full QBE coverage are not implemented
-  yet.
+- **AMD64 is experimental.** It is Linux/System V only and uses local-exec TLS.
+  Scalar values, aggregates, variadics, stack arguments, `blit`, and the
+  upstream corpus are covered, but external/shared-library TLS, dynamic-sized
+  allocation edge cases, PIE/shared-library linking, and the Windows ABI are not.
 - **Conservative alias roots.** GVN is offset- and width-sensitive within a
   root, but does not yet have full points-to analysis. Store forwarding and DSE
   are block-local.
@@ -1098,8 +1101,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
   elimination.
 - More aggressive conditional constant propagation and loop optimizations.
 - Further register-allocation and copy-coalescing tuning.
-- Complete the AMD64 backend: aggregates, variadics, TLS, dynamic allocation,
-  and the full upstream corpus.
+- Promote AMD64 from experimental: dynamic allocation, external TLS/PIE and
+  shared libraries, the Windows ABI, and dedicated corpus CI.
 - More upstream QBE tests and cross-target CI.
 
 ---
@@ -1152,11 +1155,11 @@ go test ./bench -bench . -benchmem -count=3
 |---|---|---|
 | Implementation language | C99 | Go |
 | Input | `.ssa` text | `.ssa` text + Builder API |
-| Output targets | AMD64, ARM64, RISC-V | ARM64 Apple/Linux; scalar Linux AMD64 spike |
+| Output targets | AMD64, ARM64, RISC-V | ARM64 Apple/Linux; experimental SysV AMD64 |
 | Dependencies | libc | Go standard library |
-| Aggregate ABI | Full | AAPCS64 aggregates, HFAs, large values, `sret` |
-| Variadic functions | Full | Calls and definitions (`vastart`/`vaarg`) |
-| TLS / env | Available | Mach-O and ELF TLS, QBE `env` |
+| Aggregate ABI | Full | AAPCS64 aggregates/HFAs; SysV AMD64 register and memory aggregates, `sret` |
+| Variadic functions | Full | ARM64 and SysV AMD64 calls/definitions (`vastart`/`vaarg`) |
+| TLS / env | Available | ARM64 Mach-O/ELF TLS; AMD64 local-exec TLS; QBE `env` |
 | Runtime test harness | Upstream suite | Curated, opt-in, resource-limited harness |
 | Primary goal | Production compiler backend | Readable, hackable Go backend |
 
@@ -1198,8 +1201,9 @@ assemble/link generated assembly and to run the integration tests.
 
 Yes for Linux on ARM64: use `-t arm64` to emit ELF/AAPCS64 assembly, and run
 the integration suite on an ARM64 Linux host. Linux x86_64 has an experimental
-scalar `amd64` spike (`-t amd64`); it is not yet a full QBE backend. Windows and
-other targets are not implemented.
+System V `amd64` target (`-t amd64`) covering scalars, aggregates, variadics,
+local-exec TLS, and the upstream corpus. It is not yet a full platform target;
+Windows and other targets are not implemented.
 
 ### Can I use QBE-Go as a library?
 
@@ -1219,7 +1223,8 @@ field-sensitive points-to analysis.
 
 Implement the `arch.Target` interface and wire it into `main.go`. The interface
 covers register configuration (`Registers`), register naming, ABI lowering,
-function emission, and data emission. `arch/amd64` is a scalar spike.
+function emission, and data emission. `arch/amd64` is an experimental System V
+backend.
 
 ### Why are runtime tests opt-in?
 

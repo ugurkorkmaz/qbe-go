@@ -22,6 +22,13 @@ type AMD64Target struct {
 	Out            io.Writer
 	CurrentGlobals []string
 	err            error
+	labelSeq       int
+
+	// Variadic state for the function currently being lowered.
+	varargGP    int
+	varargFP    int
+	varargStack int
+	varargSave  int
 }
 
 func (t *AMD64Target) Name() string { return "amd64" }
