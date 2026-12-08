@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/ugurkorkmaz/qbe-go/tree/main/docs
+    about: Architecture, targets, testing, performance, library usage, and compatibility.
+  - name: Security policy
+    url: https://github.com/ugurkorkmaz/qbe-go/security/policy
+    about: Report vulnerabilities privately instead of opening a public issue.
+  - name: Releases
+    url: https://github.com/ugurkorkmaz/qbe-go/releases
+    about: Download the latest binaries and read release notes.

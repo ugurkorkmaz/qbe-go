@@ -9,6 +9,9 @@ All notable changes to this project will be documented in this file.
 - `qbe-dev bench budget` measures corpus `.text` size and compile work against
   C QBE, with configurable ceilings. CI runs the full budget on macOS ARM64 and
   a deterministic AMD64 size budget on Linux.
+- `CONTRIBUTING.md`, `SECURITY.md`, GitHub issue/PR templates, and
+  `docs/stability.md` documenting the public API, semver policy, target support,
+  and v1.0 criteria.
 
 ## [v0.13.1] - 2026-12-09
 

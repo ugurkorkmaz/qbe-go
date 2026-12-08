@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a compiler, CLI, ABI, or code-generation problem
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. Please reduce the input
+        as much as possible; a small `.ssa` file or Go snippet is much easier to
+        investigate than a large project.
+
+        Do not report security issues here. See SECURITY.md.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What went wrong?
+      placeholder: A clear and concise description of the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Commands and input needed to reproduce the problem.
+      placeholder: |
+        ```sh
+        go build -o qbe-go ./cmd/qbe-go
+        ./qbe-go -t arm64_apple -o out.s input.ssa
+        ```
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead? Include errors or generated assembly if relevant.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Output of `qbe-go -version`, or the commit SHA.
+      placeholder: qbe-go v0.13.1 / commit 47ffa3f
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Host and target
+      description: OS, architecture, and selected QBE target.
+      placeholder: macOS 15 arm64, target arm64_apple
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Stack traces, `-dump-ir` output, C driver code, or anything else that helps.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues for a duplicate.
+          required: true
+        - label: I can reproduce this with the latest release or current `main`.
+          required: true

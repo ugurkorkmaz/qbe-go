@@ -423,6 +423,7 @@ known exclusions, and roadmap.
 | [`docs/performance.md`](docs/performance.md) | Benchmark methodology, compile-time and code-size results |
 | [`docs/library.md`](docs/library.md) | Embedding QBE-Go and building IR with the builder |
 | [`docs/compatibility.md`](docs/compatibility.md) | Supported QBE subset, exclusions, C QBE comparison, FAQ |
+| [`docs/stability.md`](docs/stability.md) | Public API, semver policy, target support, v1.0 criteria |
 
 ## Development
 
@@ -446,6 +447,10 @@ go run ./cmd/qbe-dev example
 Pull requests are the validation gate. `main` requires a pull request and all
 five CI checks; post-merge CI is intentionally disabled. The CI workflow pins
 all GitHub Actions to commit SHAs.
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the development workflow,
+[`SECURITY.md`](SECURITY.md) for private vulnerability reporting, and
+[`docs/stability.md`](docs/stability.md) for the public API and release policy.
 
 ## FAQ
 
