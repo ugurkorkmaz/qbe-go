@@ -1,0 +1,43 @@
+package amd64
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/ugurkorkmaz/qbe-go/ir"
+)
+
+// Scratch registers used only by the emitter. XMM14/XMM15 are not part of
+// the allocatable register file and are never callee-saved on System V.
+const (
+	scratchGPR  = "%r11"
+	scratchGPR2 = "%rax"
+	scratchFPR  = "%xmm15"
+	scratchFPR2 = "%xmm14"
+)
+
+// AMD64Target is the concrete AMD64 backend state.
+type AMD64Target struct {
+	Out            io.Writer
+	CurrentGlobals []string
+	err            error
+}
+
+func (t *AMD64Target) Name() string { return "amd64" }
+
+func (t *AMD64Target) w() io.Writer {
+	if t.Out != nil {
+		return t.Out
+	}
+	return os.Stdout
+}
+
+// Simplify is currently a no-op for the AMD64 spike.
+func (t *AMD64Target) Simplify(f *ir.Function) {}
+
+func (t *AMD64Target) fail(format string, args ...any) {
+	if t.err == nil {
+		t.err = fmt.Errorf(format, args...)
+	}
+}
