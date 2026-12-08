@@ -13,8 +13,8 @@ BenchmarkParseMandel-8       23342 ns/op   33280 B/op    149 allocs/op
 BenchmarkCompileMandel-8    107871 ns/op  107842 B/op   1085 allocs/op
 BenchmarkCompileSpill1-8    106524 ns/op  109992 B/op   1135 allocs/op
 BenchmarkCompileGVNLoop-8    24424 ns/op   36148 B/op    299 allocs/op
-BenchmarkCompileBF99-8     11071237 ns/op 6353073 B/op  39677 allocs/op
-BenchmarkCompileBFMandel-8 53129639 ns/op 25965844 B/op 169392 allocs/op
+BenchmarkCompileBF99-8     10520000 ns/op 6358000 B/op  39680 allocs/op
+BenchmarkCompileBFMandel-8 51300000 ns/op 25973000 B/op 169392 allocs/op
 ```
 
 Runtime behavior is covered by the opt-in harness in `../test`:

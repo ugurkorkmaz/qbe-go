@@ -8,7 +8,7 @@ versions are managed, and what must be true before v1.0.
 
 QBE-Go follows semantic versioning with the usual pre-1.0 caveat:
 
-- **Patch releases** (`v0.14.0` → `v0.14.1`) contain fixes and documentation
+- **Patch releases** (`v0.14.1` → `v0.14.2`) contain fixes and documentation
   updates. They do not intentionally break the public API or supported target
   behavior.
 - **Minor releases** (`v0.14.x` → `v0.15.0`) may include new features,

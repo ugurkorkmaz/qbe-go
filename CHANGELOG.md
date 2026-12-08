@@ -2,13 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.14.1] - 2026-12-09
+
+Performance patch for large legacy inputs. Register-coloring output and corpus
+code size are unchanged.
 
 ### Changed
 
-- Register coloring now tracks saturation and available-color counts incrementally
-  instead of recomputing set cardinalities for every active group. This trims
-  coloring work on large legacy BF inputs while preserving color choices.
+- Register coloring now tracks saturation and available-color counts
+  incrementally instead of recomputing set cardinalities for every active group.
+  This trims coloring work on large legacy BF inputs while preserving color
+  choices.
 
 ## [v0.14.0] - 2026-12-09
 
