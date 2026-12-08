@@ -2,7 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.8.0] - 2026-12-08
+
+This release promotes the experimental AMD64 backend to a corpus-validated
+Linux/System V target. It now covers scalar and aggregate ABI, variadics,
+`env`, local-exec TLS, dynamic stack allocation, casts, and blits, and passes
+all 59 non-underscore upstream QBE tests on x86_64. ARM64 remains the primary
+target with unchanged runtime parity and object sizes.
 
 ### Added
 
