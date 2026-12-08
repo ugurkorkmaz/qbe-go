@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `examples/httpserver`: a minimal hello-world HTTP server written directly in
+  QBE IR for Apple and Linux ARM64/AMD64, with a compile-only example test.
+
 ## [v0.15.0] - 2026-12-09
 
 This minor release completes the public API audit for v1.0. Every export in the

@@ -1,0 +1,44 @@
+# Minimal HTTP server for macOS ARM64 (BSD sockaddr_in layout).
+#
+# qbe-go -t arm64_apple -o /tmp/httpserver.s examples/httpserver/httpserver_apple.ssa
+# cc /tmp/httpserver.s -o /tmp/httpserver
+# /tmp/httpserver
+# curl http://127.0.0.1:8080/
+
+export function w $main() {
+@start
+	%fd =w call $socket(w 2, w 1, w 0)
+	%ok =w csgew %fd, 0
+	jnz %ok, @bind, @fail
+
+@bind
+	call $bind(w %fd, l $addr, w 16)
+	call $listen(w %fd, w 16)
+
+@loop
+	%client =w call $accept(w %fd, l 0, l 0)
+	%buf =l alloc8 1024
+	call $read(w %client, l %buf, l 1024)
+	call $write(w %client, l $resp, l 72)
+	call $close(w %client)
+	jmp @loop
+
+@fail
+	ret 1
+}
+
+# struct sockaddr_in { uint8_t sin_len; sa_family_t sin_family;
+#                      in_port_t sin_port; struct in_addr sin_addr;
+#                      char sin_zero[8]; }
+# 16, 2, htons(8080) = 0x1f90, INADDR_ANY
+data $addr = {
+	b 16, b 2, b 31, b 144,
+	b 0, b 0, b 0, b 0,
+	b 0, b 0, b 0, b 0,
+	b 0, b 0, b 0, b 0
+}
+
+data $resp = {
+	b "HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nHello, world!\n",
+	b 0
+}

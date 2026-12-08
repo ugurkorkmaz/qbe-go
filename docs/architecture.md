@@ -216,7 +216,7 @@ instead of a partially correct instruction sequence.
 | `test/regalloc/` | High-register-pressure programs and spill tests. |
 | `test/abi/` | Generated register/stack/mixed-class ABI conformance tests. |
 | `test/frontends/` | Test-only language frontends and their shared harness. |
-| `examples/` | Small demo inputs such as the one-command hello program. |
+| `examples/` | Small demos, including the one-command hello program and a hand-written QBE HTTP server. |
 | `bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |
 

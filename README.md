@@ -150,6 +150,30 @@ runs it:
 Hello from QBE-Go!
 ```
 
+### A hello-world HTTP server
+
+QBE-Go is a backend, not a C frontend. The server in
+[`examples/httpserver`](examples/httpserver) is written directly in QBE IR and
+calls libc sockets:
+
+```sh
+go build -o qbe-go ./cmd/qbe-go
+./qbe-go -t arm64_apple -o /tmp/httpserver.s \
+  examples/httpserver/httpserver_apple.ssa
+cc /tmp/httpserver.s -o /tmp/httpserver
+/tmp/httpserver
+```
+
+In another terminal:
+
+```sh
+curl http://127.0.0.1:8080/
+# Hello, world!
+```
+
+Use `httpserver_linux.ssa` with `-t arm64` or `-t amd64` on Linux. See
+[`examples/httpserver/README.md`](examples/httpserver/README.md) for details.
+
 ### Run the tests
 
 ```sh
