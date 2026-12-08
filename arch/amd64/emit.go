@@ -17,7 +17,11 @@ func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 	t.markSymbol(f.Name, f.Exported)
 	pfx := ""
 	fmt.Fprintf(t.w(), ".section .note.GNU-stack,\"\",@progbits\n")
-	fmt.Fprintf(t.w(), ".text\n")
+	if f.Section != "" {
+		fmt.Fprintln(t.w(), asmfmt.ELFSection(f.Section, f.SectionFlags))
+	} else {
+		fmt.Fprintf(t.w(), ".text\n")
+	}
 	if f.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, f.Name)
 	}
@@ -235,19 +239,20 @@ func dataLabel(pfx string, item ir.DataItem) string {
 }
 
 func (t *AMD64Target) emitData(d *ir.Data) {
-	if d.Thread {
+	if d.Section != "" {
+		fmt.Fprintln(t.w(), asmfmt.ELFSection(d.Section, d.SectionFlags))
+	} else if d.Thread {
 		fmt.Fprintf(t.w(), ".section .tdata,\"awT\",@progbits\n")
-		if d.Exported {
-			fmt.Fprintf(t.w(), ".globl %s\n", d.Label)
-		}
-		fmt.Fprintf(t.w(), ".type %s, @tls_object\n", d.Label)
 	} else {
 		fmt.Fprintf(t.w(), ".data\n")
-		if d.Exported {
-			fmt.Fprintf(t.w(), ".globl %s\n", d.Label)
-		}
 	}
-	fmt.Fprintf(t.w(), ".p2align 3\n%s:\n", d.Label)
+	if d.Exported {
+		fmt.Fprintf(t.w(), ".globl %s\n", d.Label)
+	}
+	if d.Thread {
+		fmt.Fprintf(t.w(), ".type %s, @tls_object\n", d.Label)
+	}
+	fmt.Fprintf(t.w(), "%s\n%s:\n", asmfmt.Align(d.Align), d.Label)
 	for _, item := range d.Items {
 		switch item.Type {
 		case "b":

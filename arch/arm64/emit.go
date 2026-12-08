@@ -38,7 +38,11 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 		fmt.Fprintf(t.w(), ".file 1 %q\n", t.SourceFile)
 		t.fileEmitted = true
 	}
-	fmt.Fprintf(t.w(), ".text\n")
+	if !t.Apple && f.Section != "" {
+		fmt.Fprintln(t.w(), asmfmt.ELFSection(f.Section, f.SectionFlags))
+	} else {
+		fmt.Fprintf(t.w(), ".text\n")
+	}
 	if f.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, f.Name)
 	}

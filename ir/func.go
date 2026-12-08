@@ -26,10 +26,12 @@ type Use struct {
 // for physical-register placeholders, so user temporaries normally start at
 // 64.
 type Function struct {
-	Name     string
-	Exported bool
-	Start    *Block
-	Blocks   []*Block // reverse postorder after FillRPO
+	Name         string
+	Exported     bool
+	Section      string
+	SectionFlags string
+	Start        *Block
+	Blocks       []*Block // reverse postorder after FillRPO
 
 	Temps     []Temporary
 	Constants []Constant

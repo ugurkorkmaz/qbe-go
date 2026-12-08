@@ -1,7 +1,10 @@
 // Package asmfmt formats assembler operands shared by the target emitters.
 package asmfmt
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // QuoteString formats raw string bytes as an assembler string literal.
 // Non-printable bytes use three-digit octal escapes so they cannot run into
@@ -28,4 +31,27 @@ func QuoteString(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// ELFSection formats an ELF .section directive. QBE section names are stored
+// unquoted and may contain characters such as dots.
+func ELFSection(name, flags string) string {
+	s := ".section " + QuoteString(name)
+	if flags != "" {
+		s += "," + QuoteString(flags)
+	}
+	return s
+}
+
+// Align returns a .p2align directive for a byte alignment. Zero means QBE's
+// default data alignment of eight bytes.
+func Align(align uint64) string {
+	if align == 0 {
+		align = 8
+	}
+	log := 0
+	for uint64(1)<<log < align {
+		log++
+	}
+	return fmt.Sprintf(".p2align %d", log)
 }

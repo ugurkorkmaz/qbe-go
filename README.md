@@ -821,6 +821,20 @@ calls.
 
 [cproc]: https://github.com/michaelforney/cproc
 
+### Hare integration
+
+`test/harec/` uses the real Hare compiler frontend. `harec` emits QBE IL for a
+small Hare program containing functions, loops, and sub-word return types;
+QBE-Go compiles it, a C driver links against it, and the result runs.
+
+```sh
+HAREC=/path/to/harec/.bin/harec go test -count=1 ./test/harec -v
+```
+
+CI builds a pinned harec revision on Linux AMD64 and Linux ARM64. QBE 1.3
+section linkage, debug directives, and sub-word ABI classes are covered by this
+integration.
+
 ### Semantic, differential, and pressure tests
 
 The runtime suite also includes generated tests under `test/`:
@@ -933,18 +947,18 @@ pull request and all five checks before merge:
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   a benchmark smoke run, and the opt-in runtime suites.
 - **Linux build:** `go vet`, the platform-independent suite, AMD64 compile/
-  assemble tests, cproc integration, and the opt-in upstream runtime corpus on
-  x86_64.
+  assemble tests, cproc and harec integrations, and the opt-in upstream runtime
+  corpus on x86_64.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
-  regalloc, frontend, cproc integration, and runtime suites on native ARM64
-  hardware.
+  regalloc, frontend, cproc and harec integrations, and runtime suites on
+  native ARM64 hardware.
 - **Fuzz smoke:** short parser and pipeline fuzzing runs against both Mach-O
   and ELF emission.
 - **Coverage:** generates and uploads the coverage profile.
 
-No secrets are required. The cproc job downloads a pinned public source archive
-and builds it with the host C compiler. The same checks are available through
-the developer CLI:
+No secrets are required. The cproc and harec jobs download pinned public source
+archives and build them with the host C compiler. The same checks are available
+through the developer CLI:
 
 ```sh
 go vet ./...
@@ -1070,6 +1084,7 @@ temporaries that actually occur in the IR.
 | `arch/amd64/` | Linux/System V AMD64 target. |
 | `test/` | Upstream-derived `.ssa` corpus and safe test harness. |
 | `test/cproc/` | Optional cproc-to-QBE integration suite. |
+| `test/harec/` | Optional Hare-to-QBE integration suite. |
 | `test/harness/` | Shared compile/assemble/run support for integration tests. |
 | `test/semantic/` | Deterministic random programs with an expected-result oracle. |
 | `test/differential/` | Optimized vs lowering-only pipeline comparisons. |

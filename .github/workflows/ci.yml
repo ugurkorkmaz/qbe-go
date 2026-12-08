@@ -69,6 +69,24 @@ jobs:
           CPROC: ${{ runner.temp }}/cproc/cproc
           CPROC_SOURCE: ${{ runner.temp }}/cproc
         run: go test -count=1 ./test/cproc -v
+      - name: Build harec
+        env:
+          HAREC_SHA: 2a2e6f3559af6b0f187455a1b74fada2c84730ba
+        run: |
+          curl -fsSL "https://git.sr.ht/~sircmpwn/harec/archive/$HAREC_SHA.tar.gz" -o "$RUNNER_TEMP/harec.tar.gz"
+          mkdir -p "$RUNNER_TEMP/harec"
+          tar -xzf "$RUNNER_TEMP/harec.tar.gz" -C "$RUNNER_TEMP/harec" --strip-components=1
+          cd "$RUNNER_TEMP/harec"
+          cp configs/linux.mk config.mk
+          case "$(uname -m)" in
+            aarch64|arm64) arch=aarch64 ;;
+            *) arch=x86_64 ;;
+          esac
+          make -j2 ARCH="$arch"
+      - name: harec integration
+        env:
+          HAREC: ${{ runner.temp }}/harec/.bin/harec
+        run: go test -count=1 ./test/harec -v
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Vet
@@ -143,6 +161,24 @@ jobs:
           CPROC: ${{ runner.temp }}/cproc/cproc
           CPROC_SOURCE: ${{ runner.temp }}/cproc
         run: go test -count=1 ./test/cproc -v
+      - name: Build harec
+        env:
+          HAREC_SHA: 2a2e6f3559af6b0f187455a1b74fada2c84730ba
+        run: |
+          curl -fsSL "https://git.sr.ht/~sircmpwn/harec/archive/$HAREC_SHA.tar.gz" -o "$RUNNER_TEMP/harec.tar.gz"
+          mkdir -p "$RUNNER_TEMP/harec"
+          tar -xzf "$RUNNER_TEMP/harec.tar.gz" -C "$RUNNER_TEMP/harec" --strip-components=1
+          cd "$RUNNER_TEMP/harec"
+          cp configs/linux.mk config.mk
+          case "$(uname -m)" in
+            aarch64|arm64) arch=aarch64 ;;
+            *) arch=x86_64 ;;
+          esac
+          make -j2 ARCH="$arch"
+      - name: harec integration
+        env:
+          HAREC: ${{ runner.temp }}/harec/.bin/harec
+        run: go test -count=1 ./test/harec -v
       - name: Vet
         run: go vet ./...
       - name: Tests

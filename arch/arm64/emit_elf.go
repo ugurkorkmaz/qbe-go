@@ -3,6 +3,7 @@ package arm64
 import (
 	"fmt"
 
+	"github.com/ugurkorkmaz/qbe-go/internal/asmfmt"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -47,24 +48,32 @@ func (t *ARM64Target) emitELFTlsAddr(ins ir.Instruction, f *ir.Function) {
 func (t *ARM64Target) emitELFData(d *ir.Data) {
 	pfx := t.symPrefix()
 	if d.Thread {
-		fmt.Fprintf(t.w(), ".section .tdata,\"awT\",%%progbits\n")
+		if d.Section != "" {
+			fmt.Fprintln(t.w(), asmfmt.ELFSection(d.Section, d.SectionFlags))
+		} else {
+			fmt.Fprintf(t.w(), ".section .tdata,\"awT\",%%progbits\n")
+		}
 		if d.Exported {
 			fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
 		}
 		fmt.Fprintf(t.w(), ".type %s%s, %%tls_object\n", pfx, d.Label)
-		fmt.Fprintf(t.w(), ".p2align 3\n")
+		fmt.Fprintf(t.w(), "%s\n", asmfmt.Align(d.Align))
 		fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
 		t.emitDataItems(d.Items, pfx)
 		fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, d.Label, pfx, d.Label)
 		return
 	}
 
-	fmt.Fprintf(t.w(), ".data\n")
+	if d.Section != "" {
+		fmt.Fprintln(t.w(), asmfmt.ELFSection(d.Section, d.SectionFlags))
+	} else {
+		fmt.Fprintf(t.w(), ".data\n")
+	}
 	if d.Exported {
 		fmt.Fprintf(t.w(), ".globl %s%s\n", pfx, d.Label)
 	}
 	fmt.Fprintf(t.w(), ".type %s%s, %%object\n", pfx, d.Label)
-	fmt.Fprintf(t.w(), ".p2align 3\n")
+	fmt.Fprintf(t.w(), "%s\n", asmfmt.Align(d.Align))
 	fmt.Fprintf(t.w(), "%s%s:\n", pfx, d.Label)
 	t.emitDataItems(d.Items, pfx)
 	fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, d.Label, pfx, d.Label)

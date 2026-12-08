@@ -116,43 +116,58 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 		}
 	}()
 
+	var exported, thread bool
+	var section, sectionFlags string
+	reset := func() {
+		exported, thread = false, false
+		section, sectionFlags = "", ""
+	}
 	for p.tok.Kind != TokEOF {
 		switch p.tok.Kind {
 		case TokExport:
+			exported = true
 			p.next()
-			switch p.tok.Kind {
-			case TokFunction:
-				funcs = append(funcs, p.parseFunction(true))
-			case TokData:
-				p.parseData(true, false)
-			case TokIdent:
-				if p.tok.Val == "thread" {
-					p.next()
-					p.parseData(true, true)
-				} else {
-					p.failf("expected 'function' or 'data' after 'export'")
-				}
-			default:
-				p.failf("expected 'function' or 'data' after 'export'")
-			}
 		case TokFunction:
-			funcs = append(funcs, p.parseFunction(false))
+			if thread {
+				p.failf("only data may have thread linkage")
+			}
+			f := p.parseFunction(exported)
+			f.Section, f.SectionFlags = section, sectionFlags
+			funcs = append(funcs, f)
+			reset()
 		case TokData:
-			p.parseData(false, false)
-		case TokIdent:
-			if p.tok.Val == "thread" {
+			p.parseData(exported, thread)
+			d := p.data[len(p.data)-1]
+			d.Section, d.SectionFlags = section, sectionFlags
+			reset()
+		case TokType:
+			if exported || thread || section != "" {
+				p.failf("type definition cannot have linkage")
+			}
+			p.parseTypeDef()
+		case TokSection:
+			p.next()
+			name := p.tok
+			p.expect(TokString)
+			section = name.Val
+			if p.tok.Kind == TokString {
+				sectionFlags = p.tok.Val
 				p.next()
-				exported := false
-				if p.tok.Kind == TokExport {
-					p.next()
-					exported = true
-				}
-				p.parseData(exported, true)
-			} else {
+			}
+		case TokIdent:
+			switch p.tok.Val {
+			case "thread":
+				thread = true
+				p.next()
+			case "dbgfile":
+				p.next()
+				p.expect(TokString)
+			case "common":
+				// QBE common symbols are accepted as ordinary data for now.
+				p.next()
+			default:
 				p.failf("unexpected top-level token %v (%q)", p.tok.Kind, p.tok.Val)
 			}
-		case TokType:
-			p.parseTypeDef()
 		default:
 			p.failf("unexpected top-level token %v (%q)", p.tok.Kind, p.tok.Val)
 		}
@@ -282,18 +297,20 @@ func (p *Parser) parseFunction(exported bool) *ir.Function {
 // isClass reports whether name is a scalar QBE class letter.
 func isClass(name string) bool {
 	switch name {
-	case "w", "l", "s", "d", "b", "h":
+	case "w", "l", "s", "d", "b", "h", "sb", "ub", "sh", "uh":
 		return true
 	}
 	return false
 }
 
-// parseClass consumes and returns a scalar class (w/l/s/d/b/h).
+// parseClass consumes and returns a scalar class (w/l/s/d/b/h and QBE 1.3
+// sub-word types). Sub-word parameters and returns are word-based values with
+// only their low bits defined, so they use the word class at the ABI boundary.
 func (p *Parser) parseClass() ir.Class {
 	name := p.tok.Val
 	p.expect(TokIdent)
 	switch name {
-	case "w":
+	case "w", "sb", "ub", "sh", "uh":
 		return ir.Kw
 	case "l":
 		return ir.Kl
@@ -557,6 +574,15 @@ func (p *Parser) parseInstruction() {
 		p.next()
 		p.currentBlock()
 		p.currentBlock().Jmp = ir.Jump{Type: ir.Jhlt}
+		return
+	case "dbgloc":
+		// Debug locations are ignored by the current emitter.
+		p.next()
+		p.expect(TokNumber)
+		if p.tok.Kind == TokComma {
+			p.next()
+			p.expect(TokNumber)
+		}
 		return
 	}
 
@@ -1048,13 +1074,17 @@ func (p *Parser) parseData(exported bool, thread bool) {
 	p.registerGlobal(nameTok.Val)
 
 	p.expect(TokEqual)
+	align := uint64(0)
 	if p.tok.Kind == TokIdent && p.tok.Val == "align" {
 		p.next()
-		p.expect(TokNumber)
+		align = p.parseUint()
+		if align == 0 || align&(align-1) != 0 {
+			p.failf("invalid data alignment %d", align)
+		}
 	}
 	p.expect(TokLBrace)
 
-	d := &ir.Data{Label: nameTok.Val, Exported: exported, Thread: thread}
+	d := &ir.Data{Label: nameTok.Val, Exported: exported, Thread: thread, Align: align}
 	for p.tok.Kind != TokRBrace {
 		if p.tok.Kind == TokEOF {
 			p.failf("unexpected end of file in data definition")
