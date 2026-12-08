@@ -17,12 +17,13 @@ enough to use as a compiler-backend playground. The primary target is
 allocator and is validated by the same compile/assemble/runtime suite.
 
 > **Project status:** active prototype, latest release **v0.8.1**. The ARM64
-> pipeline passes the included upstream QBE corpus on both macOS arm64 and
-> Linux arm64: **58 compile/assemble tests** and **57 opt-in runtime tests**,
-> plus semantic, differential, ABI, regalloc, and frontend suites on both
-> targets. Representative object sizes now track C QBE closely. The
-> experimental Linux/System V AMD64 target passes **59 compile/assemble tests**
-> and **58 opt-in runtime tests** on x86_64.
+> pipeline passes the upstream corpus plus the `_gcm2` non-SSA stress case on
+> both macOS arm64 and Linux arm64: **59 compile/assemble tests** and **57
+> opt-in runtime tests**, plus semantic, differential, ABI, regalloc, and
+> frontend suites on both targets. Representative object sizes now track C QBE
+> closely. The experimental Linux/System V AMD64 target passes all 59 corpus
+> tests plus the `dark` and `_chacha20` cases: **61 compile/assemble tests** and
+> **58 opt-in runtime tests** on x86_64.
 
 ---
 
@@ -208,7 +209,7 @@ Ladd_0:	// @start
 ### One-command demo
 
 ```sh
-./scripts/demo.sh
+go run ./cmd/qbe-dev example
 ```
 
 This builds the compiler, compiles `examples/hello.ssa`, assembles and links it
@@ -901,14 +902,17 @@ pull request and all five checks before merge:
   and ELF emission.
 - **Coverage:** generates and uploads the coverage profile.
 
-No secrets or external services are required. The same commands can be run
-locally:
+No secrets or external services are required. The same checks are available
+through the developer CLI:
 
 ```sh
 go vet ./...
-go test -count=1 ./...
-QBE_RUNTIME=1 go test -count=1 ./test/... -timeout 400s
+go run ./cmd/qbe-dev test
+go run ./cmd/qbe-dev test -runtime
 ```
+
+`qbe-dev test` runs the unit/compile suite; `-runtime` adds the opt-in
+execution suite. The raw `go test` commands remain available for focused runs.
 
 ### Benchmarks
 
@@ -916,40 +920,27 @@ QBE_RUNTIME=1 go test -count=1 ./test/... -timeout 400s
 go test ./bench -bench . -benchmem
 ```
 
-Compare emitted object `__TEXT` sizes against the C QBE reference:
+The developer CLI builds QBE-Go once and compares it with a C QBE binary.
+Object sizes are read directly from ELF/Mach-O objects with Go's `debug`
+packages; no external `size`, `awk`, or Python helpers are needed.
 
 ```sh
-QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-object-size.sh
+go run ./cmd/qbe-dev bench size -qbe /opt/homebrew/bin/qbe
+go run ./cmd/qbe-dev bench time -qbe /opt/homebrew/bin/qbe
+go run ./cmd/qbe-dev bench runtime -qbe /opt/homebrew/bin/qbe
 ```
 
-The script builds the current QBE-Go tree, compiles a stable workload set with
-both backends, assembles each result with `cc -c`, and reports decimal
-`.text` byte sizes. On macOS this is `__TEXT,__text`; on Linux it is the ELF
-`.text` section. Positive deltas mean QBE-Go is larger.
+- `bench size` reports decimal `.text` sizes for every non-underscore test;
+  `-underscore` includes the `_chacha20`/`_gcm2` stress cases.
+- `bench time` reports median wall time and compile work after subtracting
+  the empty-function startup floor.
+- `bench runtime` compiles selected workloads with both backends, links them
+  with `cc`, checks output parity, and reports median child-process CPU time.
+- `bench corpus` reports compile/assemble parity for the full corpus.
+- `bench all` runs all four comparisons.
 
-Compare compile time against the same reference:
-
-```sh
-QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-compile-time.sh
-```
-
-The script reports median total process wall time and, where the signal is
-above timing noise, compile work after subtracting the empty-function startup
-floor. The large `test/_bf99.ssa` and `test/_bfmandel.ssa` fixtures are legacy
-non-SSA inputs; they exercise full SSA construction and are therefore slower
-to compile than valid SSA workloads.
-
-Compare generated-code runtime and output against C QBE:
-
-```sh
-QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-runtime.sh
-```
-
-The script compiles selected workloads with both backends, links them with
-`cc`, verifies that stdout and exit status match, and reports median
-child-process CPU times. It covers `queen`, `mandel`, `collatz`, variadic
-calls, TLS, and the large BF fixtures. Rows below 1 ms are startup-dominated
-and are excluded from the summary ratio.
+Run `go run ./cmd/qbe-dev bench <command> -h` for flags such as `-iters`,
+`-target`, `-qbe-go`, and `-cc`.
 
 ---
 
@@ -1023,7 +1014,9 @@ temporaries that actually occur in the IR.
 
 | Path | Responsibility |
 |---|---|
-| `cmd/qbe-go/` | Standalone CLI and target selection. |
+| `cmd/qbe-go/` | Production CLI and target selection. |
+| `cmd/qbe-dev/` | Unified developer CLI: test, bench, example. |
+| `internal/devtool/` | Developer CLI implementation and workload helpers. |
 | `pipeline/` | Shared parse, optimize, lower, and emit orchestration. |
 | `ir/` | IR definitions: functions, blocks, instructions, refs, types, data. |
 | `builder/` | Fluent API for constructing IR. |
@@ -1042,7 +1035,6 @@ temporaries that actually occur in the IR.
 | `test/abi/` | Generated register/stack/mixed-class ABI conformance tests. |
 | `test/frontends/` | Test-only language frontends and their shared harness. |
 | `examples/` | Small demo inputs such as the one-command hello program. |
-| `scripts/` | Demo and C QBE object-size, compile-time, and runtime comparison helpers. |
 | `bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |
 
