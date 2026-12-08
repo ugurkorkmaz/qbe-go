@@ -16,7 +16,7 @@ enough to use as a compiler-backend playground. The primary target is
 (`arm64`, AAPCS64) shares the same backend, optimizations, and register
 allocator and is validated by the same compile/assemble/runtime suite.
 
-> **Project status:** active prototype, latest release **v0.6.0**. The ARM64
+> **Project status:** active prototype, latest release **v0.7.0**. The ARM64
 > pipeline passes the included upstream QBE corpus on both macOS arm64 and
 > Linux arm64: **58 compile/assemble tests** and **57 opt-in runtime tests**,
 > plus semantic, differential, ABI, regalloc, and frontend suites on both
@@ -75,7 +75,7 @@ approachable:
 
 | | |
 |---|---|
-| **Latest release** | v0.6.0 |
+| **Latest release** | v0.7.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Secondary target** | `linux/arm64`, target name `arm64` (ELF/AAPCS64) |
@@ -871,22 +871,25 @@ The CI workflow uploads `coverage.out` as an artifact.
 
 ### Releases
 
-The current release is **v0.6.0**. Tagging a commit with `v*` triggers
-`.github/workflows/release.yml`. The
-workflow builds a versioned `darwin/arm64` archive, generates `SHA256SUMS`, and
-publishes both assets to the GitHub release. Release builds inject the tag into
+The current release is **v0.7.0**. Tagging a commit with `v*` triggers
+`.github/workflows/release.yml`. The workflow builds versioned `darwin/arm64`
+and `linux/arm64` archives, generates a combined `SHA256SUMS`, and publishes
+the assets to the GitHub release. Release builds inject the tag into
 `qbe-go -version` with linker flags.
 
 ### Continuous integration
 
-The workflow in `.github/workflows/ci.yml` runs four jobs:
+The workflow in `.github/workflows/ci.yml` runs five jobs:
 
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
-  a benchmark smoke run, and the opt-in runtime suites.
+  a benchmark smoke run, and the opt-in runtime suites. Runs on pull requests
+  and manual dispatch, not on post-merge `main` pushes.
 - **Linux build:** `go vet` and the platform-independent test suite, catching
   cross-platform build regressions without executing ARM64 binaries.
-- **Fuzz smoke:** short parser and pipeline fuzzing runs to catch panics in
-  error-recovery and lowering code.
+- **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
+  regalloc, frontend, and runtime suites on native ARM64 hardware.
+- **Fuzz smoke:** short parser and pipeline fuzzing runs against both Mach-O
+  and ELF emission.
 - **Coverage:** generates and uploads the coverage profile.
 
 No secrets or external services are required. The same commands can be run
