@@ -10,6 +10,9 @@ import (
 func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
 	t.CurrentGlobals = globals
+	t.fpConsts = make(map[fpConstKey]string)
+	t.fpOrder = t.fpOrder[:0]
+	t.fpSeq = 0
 	pfx := ""
 	fmt.Fprintf(t.w(), ".section .note.GNU-stack,\"\",@progbits\n")
 	fmt.Fprintf(t.w(), ".text\n")
@@ -19,36 +22,141 @@ func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 	fmt.Fprintf(t.w(), ".type %s%s, @function\n", pfx, f.Name)
 	fmt.Fprintf(t.w(), "%s%s:\n", pfx, f.Name)
 
-	frameSize := (f.FrameSize + 15) &^ 15
-	pad := 0
-	if len(f.CalleeSaved)%2 != 0 {
-		pad = 8
-	}
-	stackSize := frameSize + pad
-	fmt.Fprintf(t.w(), "\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n")
-	if stackSize > 0 {
-		fmt.Fprintf(t.w(), "\tsubq $%d, %%rsp\n", stackSize)
-	}
-	for _, reg := range f.CalleeSaved {
-		fmt.Fprintf(t.w(), "\tpushq %s\n", t.asmReg(reg))
+	useFrame := needsFrame(f)
+	stackSize := 0
+	if useFrame {
+		frameSize := (f.FrameSize + 15) &^ 15
+		pad := 0
+		if len(f.CalleeSaved)%2 != 0 {
+			pad = 8
+		}
+		stackSize = frameSize + pad
+		fmt.Fprintf(t.w(), "\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n")
+		if stackSize > 0 {
+			fmt.Fprintf(t.w(), "\tsubq $%d, %%rsp\n", stackSize)
+		}
+		for _, reg := range f.CalleeSaved {
+			fmt.Fprintf(t.w(), "\tpushq %s\n", t.asmReg(reg))
+		}
 	}
 
+	canFuse := !hasCallOrTLS(f)
 	for i, b := range f.Blocks {
+		var fused *ir.Instruction
+		if canFuse {
+			fused = fusibleCmp(b)
+			if fused != nil && regLiveAfter(b, int(fused.To.Val)) {
+				fused = nil
+			}
+		}
 		fmt.Fprintf(t.w(), ".L%s_%d:\n", f.Name, b.Id)
-		for _, ins := range b.Ins {
-			t.emitIns(ins, f)
+		for j := range b.Ins {
+			if fused != nil && &b.Ins[j] == fused {
+				continue
+			}
+			t.emitIns(b.Ins[j], f)
 		}
 		var next *ir.Block
 		if i+1 < len(f.Blocks) {
 			next = f.Blocks[i+1]
 		}
-		t.emitJump(b, f, next, stackSize)
+		t.emitJump(b, f, next, stackSize, useFrame, fused)
 	}
 	fmt.Fprintf(t.w(), ".size %s%s, .-%s%s\n", pfx, f.Name, pfx, f.Name)
+	if len(t.fpOrder) > 0 {
+		fmt.Fprintf(t.w(), ".section .rodata\n")
+		for _, c := range t.fpOrder {
+			if c.cls == ir.Ks {
+				fmt.Fprintf(t.w(), ".p2align 2\n%s:\n\t.long %d\n", c.label, uint32(c.val))
+			} else {
+				fmt.Fprintf(t.w(), ".p2align 3\n%s:\n\t.quad %d\n", c.label, c.val)
+			}
+		}
+	}
 	return t.err
 }
 
-func (t *AMD64Target) emitEpilogue(f *ir.Function, stackSize int) {
+func fusibleCmp(b *ir.Block) *ir.Instruction {
+	if b.Jmp.Type != ir.Jjnz || b.Jmp.Arg.Kind != ir.RReg || b.Jmp.Arg.Val >= XMM0 || len(b.Ins) == 0 {
+		return nil
+	}
+	last := &b.Ins[len(b.Ins)-1]
+	if !isIntCmp(last.Op) || last.To.Kind != ir.RReg || last.To.Val != b.Jmp.Arg.Val {
+		return nil
+	}
+	return last
+}
+
+func hasCallOrTLS(f *ir.Function) bool {
+	for _, b := range f.Blocks {
+		for _, ins := range b.Ins {
+			if ins.Op == ir.Ocall || ins.Op == ir.Otlsaddr {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// regLiveAfter reports whether a physical register can be read on a path
+// leaving b before it is redefined. It is only used for functions without
+// calls, so no clobber modeling is needed.
+func regLiveAfter(b *ir.Block, reg int) bool {
+	visited := make(map[*ir.Block]bool)
+	var walk func(*ir.Block) bool
+	walk = func(blk *ir.Block) bool {
+		if blk == nil || visited[blk] {
+			return false
+		}
+		visited[blk] = true
+		for i := range blk.Ins {
+			ins := &blk.Ins[i]
+			for _, arg := range ins.Arg {
+				if arg.Kind == ir.RReg && int(arg.Val) == reg {
+					return true
+				}
+			}
+			if ins.To.Kind == ir.RReg && int(ins.To.Val) == reg {
+				return false
+			}
+		}
+		if blk.Jmp.Arg.Kind == ir.RReg && int(blk.Jmp.Arg.Val) == reg {
+			return true
+		}
+		if walk(blk.S1) {
+			return true
+		}
+		if blk.S2 != blk.S1 && walk(blk.S2) {
+			return true
+		}
+		return false
+	}
+	if walk(b.S1) {
+		return true
+	}
+	return b.S2 != b.S1 && walk(b.S2)
+}
+
+func needsFrame(f *ir.Function) bool {
+	if f.FrameSize != 0 || len(f.CalleeSaved) != 0 {
+		return true
+	}
+	for _, b := range f.Blocks {
+		for _, ins := range b.Ins {
+			switch ins.Op {
+			case ir.Ocall, ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (t *AMD64Target) emitEpilogue(f *ir.Function, stackSize int, useFrame bool) {
+	if !useFrame {
+		fmt.Fprintf(t.w(), "\tret\n")
+		return
+	}
 	for i := len(f.CalleeSaved) - 1; i >= 0; i-- {
 		fmt.Fprintf(t.w(), "\tpopq %s\n", t.asmReg(f.CalleeSaved[i]))
 	}
@@ -58,11 +166,11 @@ func (t *AMD64Target) emitEpilogue(f *ir.Function, stackSize int) {
 	fmt.Fprintf(t.w(), "\tleave\n\tret\n")
 }
 
-func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stackSize int) {
+func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stackSize int, useFrame bool, fused *ir.Instruction) {
 	switch b.Jmp.Type {
 	case ir.Jjmp:
 		if b.S1 == nil {
-			t.emitEpilogue(f, stackSize)
+			t.emitEpilogue(f, stackSize, useFrame)
 			return
 		}
 		if b.S1 == next {
@@ -70,6 +178,10 @@ func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stac
 		}
 		fmt.Fprintf(t.w(), "\tjmp .L%s_%d\n", f.Name, b.S1.Id)
 	case ir.Jjnz:
+		if fused != nil {
+			t.emitIntCmpJump(*fused, f, b, next)
+			return
+		}
 		if b.Jmp.Arg.Kind == ir.RInt || b.Jmp.Arg.Kind == ir.RCon {
 			target := b.S2
 			if t.immValue(b.Jmp.Arg, f) != 0 {
@@ -101,7 +213,7 @@ func (t *AMD64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stac
 				Arg: [3]ir.Ref{b.Jmp.Arg, ir.Undef, ir.Undef},
 			}, f)
 		}
-		t.emitEpilogue(f, stackSize)
+		t.emitEpilogue(f, stackSize, useFrame)
 	case ir.Jretc:
 		t.fail("amd64: aggregate returns are not supported")
 	default:

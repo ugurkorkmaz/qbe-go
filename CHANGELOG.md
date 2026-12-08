@@ -20,6 +20,11 @@ All notable changes to this project will be documented in this file.
 - AMD64 uses direct GPR call arguments (staging only FP/SSE values), shorter
   constant materialization, and push/pop callee-save sequences. The corpus
   `.text` total drops from 18,652 B to 15,918 B against C QBE.
+- AMD64 now pools floating-point constants, omits frame setup for leaf
+  functions, uses compact overlap-safe `rep movsb` blits, fuses integer
+  compare/branch pairs, and compares against zero with `test`. The corpus
+  `.text` total drops to 14,235 B and the geometric mean reaches parity with
+  C QBE.
 
 ## [v0.8.1] - 2026-12-08
 

@@ -82,17 +82,21 @@ func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 	case ir.RReg:
 		fmt.Fprintf(t.w(), "\t%s %s, %s\n", t.mov(ins.Cls), t.formatRef(src, ins.Cls, f), dst)
 	case ir.RInt:
+		if src.Val == 0 && (ins.Cls == ir.Kw || ins.Cls == ir.Kl) {
+			reg := t.Reg32Name(ins.To, ir.Kw, f)
+			fmt.Fprintf(t.w(), "\txorl %s, %s\n", reg, reg)
+			return
+		}
 		fmt.Fprintf(t.w(), "\tmov%s $%d, %s\n", t.suffix(ins.Cls), int32(src.Val), dst)
 	case ir.RCon:
 		val := f.Constants[src.Val].Val
-		if ins.Cls == ir.Ks {
-			fmt.Fprintf(t.w(), "\tmovl $%d, %%eax\n", uint32(val))
-			fmt.Fprintf(t.w(), "\tmovd %%eax, %s\n", dst)
+		if ins.Cls.IsFloat() {
+			t.loadFloatConst(val, ins.Cls, dst, f)
 			return
 		}
-		if ins.Cls == ir.Kd {
-			fmt.Fprintf(t.w(), "\tmovabsq $%d, %%rax\n", val)
-			fmt.Fprintf(t.w(), "\tmovq %%rax, %s\n", dst)
+		if val == 0 && (ins.Cls == ir.Kw || ins.Cls == ir.Kl) {
+			reg := t.Reg32Name(ins.To, ir.Kw, f)
+			fmt.Fprintf(t.w(), "\txorl %s, %s\n", reg, reg)
 			return
 		}
 		if ins.Cls == ir.Kl {
@@ -246,7 +250,7 @@ func (t *AMD64Target) emitShift(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), "\t%s%s %%cl, %s\n", op, t.suffix(ins.Cls), dst)
 }
 
-func (t *AMD64Target) emitIntCmp(ins ir.Instruction, f *ir.Function) {
+func (t *AMD64Target) intCmpFlags(ins ir.Instruction, f *ir.Function) (string, bool) {
 	cond := map[ir.Opcode]string{
 		ir.Oceqw: "e", ir.Ocnew: "ne",
 		ir.Ocsltw: "l", ir.Ocslew: "le", ir.Ocsgtw: "g", ir.Ocsgew: "ge",
@@ -257,7 +261,7 @@ func (t *AMD64Target) emitIntCmp(ins ir.Instruction, f *ir.Function) {
 	}[ins.Op]
 	if cond == "" {
 		t.fail("amd64: unsupported comparison %s", ins.Op)
-		return
+		return "", false
 	}
 	sa := t.operandScratch(ins.Cls, false)
 	src1 := t.intOperand(ins.Arg[0], ins.Cls, f, sa)
@@ -274,7 +278,20 @@ func (t *AMD64Target) emitIntCmp(ins ir.Instruction, f *ir.Function) {
 			cond = swapCondition(cond)
 		}
 	}
-	fmt.Fprintf(t.w(), "\tcmp%s %s, %s\n", t.suffix(ins.Cls), src2, src1)
+	if src2 == "$0" && !strings.HasPrefix(src1, "$") && !strings.Contains(src1, "(") {
+		// test clears CF/OF, exactly like a comparison against zero.
+		fmt.Fprintf(t.w(), "\ttest%s %s, %s\n", t.suffix(ins.Cls), src1, src1)
+	} else {
+		fmt.Fprintf(t.w(), "\tcmp%s %s, %s\n", t.suffix(ins.Cls), src2, src1)
+	}
+	return cond, true
+}
+
+func (t *AMD64Target) emitIntCmp(ins ir.Instruction, f *ir.Function) {
+	cond, ok := t.intCmpFlags(ins, f)
+	if !ok {
+		return
+	}
 	dst := t.Reg32Name(ins.To, ir.Kw, f)
 	dst8 := "%al"
 	if ins.To.Kind == ir.RReg {
@@ -282,6 +299,69 @@ func (t *AMD64Target) emitIntCmp(ins ir.Instruction, f *ir.Function) {
 	}
 	fmt.Fprintf(t.w(), "\tset%s %s\n", cond, dst8)
 	fmt.Fprintf(t.w(), "\tmovzbl %s, %s\n", dst8, dst)
+}
+
+func isIntCmp(op ir.Opcode) bool {
+	switch op {
+	case ir.Oceqw, ir.Ocnew, ir.Ocsltw, ir.Ocslew, ir.Ocsgtw, ir.Ocsgew,
+		ir.Ocultw, ir.Oculew, ir.Ocugtw, ir.Ocugew,
+		ir.Oceql, ir.Ocnel, ir.Ocsltl, ir.Ocslel, ir.Ocsgtl, ir.Ocsgel,
+		ir.Ocultl, ir.Oculel, ir.Ocugtl, ir.Ocugel:
+		return true
+	}
+	return false
+}
+
+func (t *AMD64Target) emitIntCmpJump(ins ir.Instruction, f *ir.Function, b, next *ir.Block) {
+	cond, ok := t.intCmpFlags(ins, f)
+	if !ok {
+		return
+	}
+	if b.S1 == nil || b.S2 == nil {
+		t.fail("amd64: conditional branch without both targets")
+		return
+	}
+	if b.S1 == b.S2 {
+		fmt.Fprintf(t.w(), "\tjmp .L%s_%d\n", f.Name, b.S1.Id)
+		return
+	}
+	if b.S2 == next {
+		fmt.Fprintf(t.w(), "\tj%s .L%s_%d\n", cond, f.Name, b.S1.Id)
+		return
+	}
+	if b.S1 == next {
+		fmt.Fprintf(t.w(), "\tj%s .L%s_%d\n", invertCondition(cond), f.Name, b.S2.Id)
+		return
+	}
+	fmt.Fprintf(t.w(), "\tj%s .L%s_%d\n", cond, f.Name, b.S1.Id)
+	fmt.Fprintf(t.w(), "\tjmp .L%s_%d\n", f.Name, b.S2.Id)
+}
+
+func invertCondition(cond string) string {
+	switch cond {
+	case "e":
+		return "ne"
+	case "ne":
+		return "e"
+	case "l":
+		return "ge"
+	case "ge":
+		return "l"
+	case "le":
+		return "g"
+	case "g":
+		return "le"
+	case "b":
+		return "ae"
+	case "ae":
+		return "b"
+	case "be":
+		return "a"
+	case "a":
+		return "be"
+	default:
+		return cond
+	}
 }
 
 func swapCondition(cond string) string {
@@ -583,42 +663,67 @@ func (t *AMD64Target) emitAlloc(ins ir.Instruction, f *ir.Function) {
 // emitBlit copies Arg[2] bytes from Arg[0] to Arg[1] with memmove semantics.
 // It uses only emitter scratch registers (RAX, RCX, RDX, R11).
 func (t *AMD64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
+	nval, haveN := t.constInt(ins.Arg[2], f)
+	if haveN && nval == 0 {
+		return
+	}
+	if haveN && nval < 0 {
+		t.fail("amd64: negative blit size")
+		return
+	}
 	src := t.intRegOperand(ins.Arg[0], ir.Kl, f, scratchGPR)
 	dst := t.intRegOperand(ins.Arg[1], ir.Kl, f, scratchGPR2)
-	n := t.intOperand(ins.Arg[2], ir.Kl, f, "%rdx")
 	fmt.Fprintf(t.w(), "\tmovq %s, %s\n", src, scratchGPR)
 	fmt.Fprintf(t.w(), "\tmovq %s, %s\n", dst, scratchGPR2)
-	fmt.Fprintf(t.w(), "\tmovq %s, %%rdx\n", n)
+
+	// rep movsb needs rsi/rdi/rcx and a direction decision. Preserve the
+	// caller-visible registers around the copy.
+	for _, reg := range []string{"%rsi", "%rdi", "%rcx", "%rdx"} {
+		fmt.Fprintf(t.w(), "\tpushq %s\n", reg)
+	}
+	if haveN {
+		if nval > 2147483647 {
+			fmt.Fprintf(t.w(), "\tmovabsq $%d, %%rcx\n", nval)
+		} else {
+			fmt.Fprintf(t.w(), "\tmovq $%d, %%rcx\n", nval)
+		}
+	} else {
+		n := t.intOperand(ins.Arg[2], ir.Kl, f, "%rcx")
+		if n != "%rcx" {
+			fmt.Fprintf(t.w(), "\tmovq %s, %%rcx\n", n)
+		}
+	}
+	fmt.Fprintf(t.w(), "\tmovq %s, %%rsi\n", scratchGPR)
+	fmt.Fprintf(t.w(), "\tmovq %s, %%rdi\n", scratchGPR2)
 	id := t.labelSeq
 	t.labelSeq++
-	fmt.Fprintf(t.w(), "\ttestq %%rdx, %%rdx\n")
-	fmt.Fprintf(t.w(), "\tjz .Lblit_done_%d\n", id)
-	fmt.Fprintf(t.w(), "\tcmpq %s, %s\n", scratchGPR, scratchGPR2)
+	fmt.Fprintf(t.w(), "\tcmpq %%rsi, %%rdi\n")
 	fmt.Fprintf(t.w(), "\tjbe .Lblit_fwd_%d\n", id)
-	fmt.Fprintf(t.w(), "\tleaq (%s,%%rdx), %%rcx\n", scratchGPR)
-	fmt.Fprintf(t.w(), "\tcmpq %%rcx, %s\n", scratchGPR2)
+	fmt.Fprintf(t.w(), "\tleaq (%%rsi,%%rcx), %%rdx\n")
+	fmt.Fprintf(t.w(), "\tcmpq %%rdx, %%rdi\n")
 	fmt.Fprintf(t.w(), "\tjae .Lblit_fwd_%d\n", id)
-	fmt.Fprintf(t.w(), "\tleaq -1(%s,%%rdx), %s\n", scratchGPR, scratchGPR)
-	fmt.Fprintf(t.w(), "\tleaq -1(%s,%%rdx), %s\n", scratchGPR2, scratchGPR2)
-	fmt.Fprintf(t.w(), "\tmovq %%rdx, %%rcx\n")
-	fmt.Fprintf(t.w(), ".Lblit_bwd_%d:\n", id)
-	fmt.Fprintf(t.w(), "\tmovb (%s), %%dl\n", scratchGPR)
-	fmt.Fprintf(t.w(), "\tmovb %%dl, (%s)\n", scratchGPR2)
-	fmt.Fprintf(t.w(), "\tdecq %s\n", scratchGPR)
-	fmt.Fprintf(t.w(), "\tdecq %s\n", scratchGPR2)
-	fmt.Fprintf(t.w(), "\tdecq %%rcx\n")
-	fmt.Fprintf(t.w(), "\tjnz .Lblit_bwd_%d\n", id)
+	fmt.Fprintf(t.w(), "\tleaq -1(%%rsi,%%rcx), %%rsi\n")
+	fmt.Fprintf(t.w(), "\tleaq -1(%%rdi,%%rcx), %%rdi\n")
+	fmt.Fprintf(t.w(), "\tstd\n")
+	fmt.Fprintf(t.w(), "\trep movsb\n")
+	fmt.Fprintf(t.w(), "\tcld\n")
 	fmt.Fprintf(t.w(), "\tjmp .Lblit_done_%d\n", id)
 	fmt.Fprintf(t.w(), ".Lblit_fwd_%d:\n", id)
-	fmt.Fprintf(t.w(), "\tmovq %%rdx, %%rcx\n")
-	fmt.Fprintf(t.w(), ".Lblit_fwd_loop_%d:\n", id)
-	fmt.Fprintf(t.w(), "\tmovb (%s), %%dl\n", scratchGPR)
-	fmt.Fprintf(t.w(), "\tmovb %%dl, (%s)\n", scratchGPR2)
-	fmt.Fprintf(t.w(), "\tincq %s\n", scratchGPR)
-	fmt.Fprintf(t.w(), "\tincq %s\n", scratchGPR2)
-	fmt.Fprintf(t.w(), "\tdecq %%rcx\n")
-	fmt.Fprintf(t.w(), "\tjnz .Lblit_fwd_loop_%d\n", id)
+	fmt.Fprintf(t.w(), "\trep movsb\n")
 	fmt.Fprintf(t.w(), ".Lblit_done_%d:\n", id)
+	for _, reg := range []string{"%rdx", "%rcx", "%rdi", "%rsi"} {
+		fmt.Fprintf(t.w(), "\tpopq %s\n", reg)
+	}
+}
+
+func (t *AMD64Target) constInt(r ir.Ref, f *ir.Function) (int64, bool) {
+	switch r.Kind {
+	case ir.RInt:
+		return int64(int32(r.Val)), true
+	case ir.RCon:
+		return int64(f.Constants[r.Val].Val), true
+	}
+	return 0, false
 }
 
 // emitVaarg fetches the next value from a System V va_list. Integer values

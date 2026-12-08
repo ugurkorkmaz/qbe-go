@@ -17,12 +17,28 @@ const (
 	scratchFPR2 = "%xmm14"
 )
 
+type fpConstKey struct {
+	val uint64
+	cls ir.Class
+}
+
+type fpConst struct {
+	label string
+	val   uint64
+	cls   ir.Class
+}
+
 // AMD64Target is the concrete AMD64 backend state.
 type AMD64Target struct {
 	Out            io.Writer
 	CurrentGlobals []string
 	err            error
 	labelSeq       int
+
+	// Floating-point constants for the function currently being emitted.
+	fpConsts map[fpConstKey]string
+	fpOrder  []fpConst
+	fpSeq    int
 
 	// Variadic state for the function currently being lowered.
 	varargGP    int
