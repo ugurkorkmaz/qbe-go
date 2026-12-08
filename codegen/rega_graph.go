@@ -625,6 +625,11 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 		colors[i] = -1
 	}
 	used := make([]uint64, ng)
+	sat := make([]uint8, ng)
+	availCount := make([]uint8, ng)
+	for i := range groups {
+		availCount[i] = uint8(bits.OnesCount64(masks[i]))
+	}
 	active := make([]int, ng)
 	for i := range active {
 		active[i] = i
@@ -637,21 +642,20 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 		bestAvail := 65
 		bestDegree := -1
 		for pos, i := range active {
-			avail := masks[i] &^ used[i]
-			if avail == 0 {
+			if availCount[i] == 0 {
 				return nil, false, i
 			}
-			sat := bits.OnesCount64(used[i])
-			availCount := bits.OnesCount64(avail)
+			s := int(sat[i])
+			a := int(availCount[i])
 			degree := degrees[i]
 			if best == -1 ||
-				sat > bestSat ||
-				(sat == bestSat && availCount < bestAvail) ||
-				(sat == bestSat && availCount == bestAvail && degree > bestDegree) {
+				s > bestSat ||
+				(s == bestSat && a < bestAvail) ||
+				(s == bestSat && a == bestAvail && degree > bestDegree) {
 				bestPos = pos
 				best = i
-				bestSat = sat
-				bestAvail = availCount
+				bestSat = s
+				bestAvail = a
 				bestDegree = degree
 			}
 		}
@@ -688,8 +692,12 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 			for word != 0 {
 				b := bits.TrailingZeros64(word)
 				nb := wi*64 + b
-				if nb < ng {
+				if nb < ng && used[nb]&bit == 0 {
 					used[nb] |= bit
+					sat[nb]++
+					if masks[nb]&bit != 0 {
+						availCount[nb]--
+					}
 				}
 				word &^= uint64(1) << uint(b)
 			}

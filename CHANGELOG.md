@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Register coloring now tracks saturation and available-color counts incrementally
+  instead of recomputing set cardinalities for every active group. This trims
+  coloring work on large legacy BF inputs while preserving color choices.
+
 ## [v0.14.0] - 2026-12-09
 
 This minor release adds a CI performance gate and the project policies needed
