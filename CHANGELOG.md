@@ -2,7 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.9.0] - 2026-12-08
+
+This release consolidates development tooling into a single Go CLI, improves
+the production CLI, and completes the AMD64 performance pass. On the 59-test
+corpus, AMD64 now emits 13,230 B of text versus 13,248 B for C QBE 1.3, with
+runtime parity and BF compile work reduced from ~4.8–5.1x to ~2.0–2.2x.
 
 ### Added
 
@@ -12,6 +17,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The production CLI now lives under `cmd/qbe-go`; the module root contains
+  only library and tooling packages.
 - Replaced the shell/Python comparison and demo scripts with the Go
   `cmd/qbe-dev` tool and shared `internal/devtool` helpers.
 - The `qbe-go` CLI now supports stdin/stdout through `-`, atomic `-o` file
