@@ -16,6 +16,10 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 	case ir.Oadd, ir.Osub, ir.Omul, ir.Oand, ir.Oor, ir.Oxor:
 		t.emitBinop(ins, f)
 	case ir.Oneg:
+		if ins.Cls.IsFloat() {
+			t.emitFloatNeg(ins, f)
+			return
+		}
 		dst := t.reg(ins.To, ins.Cls, f)
 		fmt.Fprintf(t.w(), "\tneg%s %s\n", t.suffix(ins.Cls), dst)
 	case ir.Odiv, ir.Oudiv, ir.Orem, ir.Ourem:
@@ -29,6 +33,14 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 		t.emitStore(ins, f)
 	case ir.Oextsb, ir.Oextub, ir.Oextsh, ir.Oextuh, ir.Oextsw, ir.Oextuw:
 		t.emitExt(ins, f)
+	case ir.Oexts, ir.Otruncd:
+		t.emitFloatConv(ins, f)
+	case ir.Ocast:
+		t.emitCast(ins, f)
+	case ir.Ostosi, ir.Ostoui, ir.Odtosi, ir.Odtoui:
+		t.emitFpToInt(ins, f)
+	case ir.Oswtof, ir.Ouwtof, ir.Osltof, ir.Oultof:
+		t.emitIntToFp(ins, f)
 	case ir.Ocall:
 		target := t.formatRef(ins.Arg[0], ir.Kl, f)
 		if ins.Arg[0].Kind == ir.RReg {
@@ -47,10 +59,16 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 		ir.Oceqd, ir.Ocned, ir.Ocltd, ir.Ocled, ir.Ocgtd, ir.Ocged,
 		ir.Ocod, ir.Ocuod:
 		t.emitFloatCmp(ins, f)
+	case ir.Ovaarg:
+		t.emitVaarg(ins, f)
+	case ir.Oblit:
+		t.emitBlit(ins, f)
+	case ir.Otlsaddr:
+		t.emitTlsAddr(ins, f)
 	case ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
 		t.fail("amd64: dynamic alloc is not supported yet")
 	case ir.Opar, ir.Oparc, ir.Opare, ir.Oarg, ir.Oargc, ir.Oarge, ir.Oargv,
-		ir.Ovastart, ir.Ovaarg, ir.Oblit, ir.Omadd, ir.Omsub, ir.Otlsaddr:
+		ir.Ovastart, ir.Omadd, ir.Omsub:
 		t.fail("amd64: unsupported instruction %s", ins.Op)
 	default:
 		t.fail("amd64: unsupported instruction %s", ins.Op)
@@ -85,7 +103,7 @@ func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 	case ir.RSym:
 		fmt.Fprintf(t.w(), "\tleaq %s(%%rip), %s\n", t.formatRef(src, ir.Kl, f), dst)
 	case ir.RFrame, ir.RSlot, ir.RArg:
-		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(src, 0), dst)
+		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(src, 0, f), dst)
 	default:
 		t.fail("amd64: unsupported copy source %v", src.Kind)
 	}
@@ -97,7 +115,7 @@ func (t *AMD64Target) emitBinop(ins ir.Instruction, f *ir.Function) {
 		ir.Oand: "and", ir.Oor: "or", ir.Oxor: "xor",
 	}[ins.Op]
 	if ins.Cls.IsFloat() {
-		op = map[ir.Opcode]string{ir.Oadd: "add", ir.Osub: "sub", ir.Omul: "mul"}[ins.Op]
+		op = map[ir.Opcode]string{ir.Oadd: "add", ir.Osub: "sub", ir.Omul: "mul", ir.Odiv: "div"}[ins.Op]
 		if op == "" {
 			t.fail("amd64: unsupported float operation %s", ins.Op)
 			return
@@ -159,6 +177,14 @@ func (t *AMD64Target) emitBinop(ins ir.Instruction, f *ir.Function) {
 }
 
 func (t *AMD64Target) emitDiv(ins ir.Instruction, f *ir.Function) {
+	if ins.Cls.IsFloat() {
+		if ins.Op == ir.Odiv {
+			t.emitBinop(ins, f)
+			return
+		}
+		t.fail("amd64: unsupported float division %s", ins.Op)
+		return
+	}
 	if ins.Cls != ir.Kw && ins.Cls != ir.Kl {
 		t.fail("amd64: division is only implemented for integers")
 		return
@@ -367,9 +393,223 @@ func (t *AMD64Target) emitExt(ins ir.Instruction, f *ir.Function) {
 	}
 }
 
+func (t *AMD64Target) emitFloatConv(ins ir.Instruction, f *ir.Function) {
+	srcCls := ir.Ks
+	cmd := "cvtss2sd"
+	if ins.Op == ir.Otruncd {
+		srcCls = ir.Kd
+		cmd = "cvtsd2ss"
+	}
+	src := t.floatOperand(ins.Arg[0], srcCls, f, scratchFPR)
+	dst := t.reg(ins.To, ins.Cls, f)
+	fmt.Fprintf(t.w(), "\t%s %s, %s\n", cmd, src, dst)
+}
+
+// emitCast implements QBE's same-size bitcast between integer and floating
+// point representations.
+func (t *AMD64Target) emitCast(ins ir.Instruction, f *ir.Function) {
+	dst := t.reg(ins.To, ins.Cls, f)
+	switch ins.Cls {
+	case ir.Ks:
+		src := t.intRegOperand(ins.Arg[0], ir.Kw, f, scratchGPR)
+		fmt.Fprintf(t.w(), "\tmovd %s, %s\n", src, dst)
+	case ir.Kd:
+		src := t.intRegOperand(ins.Arg[0], ir.Kl, f, scratchGPR)
+		fmt.Fprintf(t.w(), "\tmovq %s, %s\n", src, dst)
+	case ir.Kw:
+		src := t.floatOperand(ins.Arg[0], ir.Ks, f, scratchFPR)
+		fmt.Fprintf(t.w(), "\tmovd %s, %s\n", src, dst)
+	case ir.Kl:
+		src := t.floatOperand(ins.Arg[0], ir.Kd, f, scratchFPR)
+		fmt.Fprintf(t.w(), "\tmovq %s, %s\n", src, dst)
+	default:
+		t.fail("amd64: unsupported cast class %s", ins.Cls)
+	}
+}
+
+func (t *AMD64Target) emitFpToInt(ins ir.Instruction, f *ir.Function) {
+	srcCls := ir.Ks
+	if ins.Op == ir.Odtosi || ins.Op == ir.Odtoui {
+		srcCls = ir.Kd
+	}
+	src := t.floatOperand(ins.Arg[0], srcCls, f, scratchFPR)
+	dst := t.reg(ins.To, ins.Cls, f)
+	sfx := "ss"
+	if srcCls == ir.Kd {
+		sfx = "sd"
+	}
+	unsigned := ins.Op == ir.Ostoui || ins.Op == ir.Odtoui
+	if !unsigned {
+		if ins.Cls == ir.Kl {
+			fmt.Fprintf(t.w(), "\tcvtt%s2siq %s, %s\n", sfx, src, dst)
+		} else {
+			fmt.Fprintf(t.w(), "\tcvtt%s2sil %s, %s\n", sfx, src, dst)
+		}
+		return
+	}
+	// Convert through a signed 64-bit value so word results can use the
+	// full unsigned 32-bit range.
+	if ins.Cls == ir.Kl {
+		fmt.Fprintf(t.w(), "\tcvtt%s2siq %s, %s\n", sfx, src, dst)
+		return
+	}
+	fmt.Fprintf(t.w(), "\tcvtt%s2siq %s, %%rax\n", sfx, src)
+	fmt.Fprintf(t.w(), "\tmovl %%eax, %s\n", dst)
+}
+
+func (t *AMD64Target) emitIntToFp(ins ir.Instruction, f *ir.Function) {
+	sfx := "ss"
+	if ins.Cls == ir.Kd {
+		sfx = "sd"
+	}
+	dst := t.reg(ins.To, ins.Cls, f)
+	switch ins.Op {
+	case ir.Oswtof:
+		src := t.intRegOperand(ins.Arg[0], ir.Kw, f, scratchGPR)
+		fmt.Fprintf(t.w(), "\tcvtsi2%sl %s, %s\n", sfx, src, dst)
+	case ir.Ouwtof:
+		src := t.intRegOperand(ins.Arg[0], ir.Kw, f, scratchGPR)
+		fmt.Fprintf(t.w(), "\tmovl %s, %%eax\n", src)
+		fmt.Fprintf(t.w(), "\tcvtsi2%sq %%rax, %s\n", sfx, dst)
+	case ir.Osltof:
+		src := t.intRegOperand(ins.Arg[0], ir.Kl, f, scratchGPR)
+		fmt.Fprintf(t.w(), "\tcvtsi2%sq %s, %s\n", sfx, src, dst)
+	case ir.Oultof:
+		t.emitUltof(ins, sfx, dst, f)
+	}
+}
+
+// emitUltof converts an unsigned 64-bit value to float or double. For the
+// upper half of the range it halves the value (keeping the low bit so rounding
+// is unchanged), converts to signed, then doubles the result.
+func (t *AMD64Target) emitUltof(ins ir.Instruction, sfx, dst string, f *ir.Function) {
+	src := t.intRegOperand(ins.Arg[0], ir.Kl, f, scratchGPR)
+	if src != scratchGPR {
+		fmt.Fprintf(t.w(), "\tmovq %s, %s\n", src, scratchGPR)
+		src = scratchGPR
+	}
+	id := t.labelSeq
+	t.labelSeq++
+	fmt.Fprintf(t.w(), "\ttestq %s, %s\n", src, src)
+	fmt.Fprintf(t.w(), "\tjns .Lutof_low_%d\n", id)
+	fmt.Fprintf(t.w(), "\tmovq %s, %%rax\n", src)
+	fmt.Fprintf(t.w(), "\tshrq $1, %%rax\n")
+	fmt.Fprintf(t.w(), "\tmovq %s, %%rdx\n", src)
+	fmt.Fprintf(t.w(), "\tandq $1, %%rdx\n")
+	fmt.Fprintf(t.w(), "\torq %%rdx, %%rax\n")
+	fmt.Fprintf(t.w(), "\tcvtsi2%sq %%rax, %s\n", sfx, dst)
+	fmt.Fprintf(t.w(), "\tadd%s %s, %s\n", sfx, dst, dst)
+	fmt.Fprintf(t.w(), "\tjmp .Lutof_done_%d\n", id)
+	fmt.Fprintf(t.w(), ".Lutof_low_%d:\n", id)
+	fmt.Fprintf(t.w(), "\tcvtsi2%sq %s, %s\n", sfx, src, dst)
+	fmt.Fprintf(t.w(), ".Lutof_done_%d:\n", id)
+}
+
+func (t *AMD64Target) emitFloatNeg(ins ir.Instruction, f *ir.Function) {
+	dst := t.reg(ins.To, ins.Cls, f)
+	src := t.floatOperand(ins.Arg[0], ins.Cls, f, scratchFPR)
+	if src != dst {
+		fmt.Fprintf(t.w(), "\t%s %s, %s\n", t.mov(ins.Cls), src, dst)
+	}
+	if ins.Cls == ir.Ks {
+		fmt.Fprintf(t.w(), "\tmovl $2147483648, %%r11d\n")
+		fmt.Fprintf(t.w(), "\tmovd %%r11d, %s\n", scratchFPR2)
+		fmt.Fprintf(t.w(), "\txorps %s, %s\n", scratchFPR2, dst)
+		return
+	}
+	fmt.Fprintf(t.w(), "\tmovabsq $9223372036854775808, %%r11\n")
+	fmt.Fprintf(t.w(), "\tmovq %%r11, %s\n", scratchFPR2)
+	fmt.Fprintf(t.w(), "\txorpd %s, %s\n", scratchFPR2, dst)
+}
+
+// emitTlsAddr loads the address of a local thread-local object using the
+// local-exec model: the thread pointer plus the link-time TLS offset.
+func (t *AMD64Target) emitTlsAddr(ins ir.Instruction, f *ir.Function) {
+	sym := t.formatRef(ins.Arg[0], ir.Kl, f)
+	dst := t.formatRef(ins.To, ir.Kl, f)
+	fmt.Fprintf(t.w(), "\tmovq %%fs:0, %%rax\n")
+	fmt.Fprintf(t.w(), "\tleaq %s@tpoff(%%rax), %%rax\n", sym)
+	if dst != "%rax" {
+		fmt.Fprintf(t.w(), "\tmovq %%rax, %s\n", dst)
+	}
+}
+
+// emitBlit copies Arg[2] bytes from Arg[0] to Arg[1] with memmove semantics.
+// It uses only emitter scratch registers (RAX, RCX, RDX, R11).
+func (t *AMD64Target) emitBlit(ins ir.Instruction, f *ir.Function) {
+	src := t.intRegOperand(ins.Arg[0], ir.Kl, f, scratchGPR)
+	dst := t.intRegOperand(ins.Arg[1], ir.Kl, f, scratchGPR2)
+	n := t.intOperand(ins.Arg[2], ir.Kl, f, "%rdx")
+	fmt.Fprintf(t.w(), "\tmovq %s, %s\n", src, scratchGPR)
+	fmt.Fprintf(t.w(), "\tmovq %s, %s\n", dst, scratchGPR2)
+	fmt.Fprintf(t.w(), "\tmovq %s, %%rdx\n", n)
+	id := t.labelSeq
+	t.labelSeq++
+	fmt.Fprintf(t.w(), "\ttestq %%rdx, %%rdx\n")
+	fmt.Fprintf(t.w(), "\tjz .Lblit_done_%d\n", id)
+	fmt.Fprintf(t.w(), "\tcmpq %s, %s\n", scratchGPR, scratchGPR2)
+	fmt.Fprintf(t.w(), "\tjbe .Lblit_fwd_%d\n", id)
+	fmt.Fprintf(t.w(), "\tleaq (%s,%%rdx), %%rcx\n", scratchGPR)
+	fmt.Fprintf(t.w(), "\tcmpq %%rcx, %s\n", scratchGPR2)
+	fmt.Fprintf(t.w(), "\tjae .Lblit_fwd_%d\n", id)
+	fmt.Fprintf(t.w(), "\tleaq -1(%s,%%rdx), %s\n", scratchGPR, scratchGPR)
+	fmt.Fprintf(t.w(), "\tleaq -1(%s,%%rdx), %s\n", scratchGPR2, scratchGPR2)
+	fmt.Fprintf(t.w(), "\tmovq %%rdx, %%rcx\n")
+	fmt.Fprintf(t.w(), ".Lblit_bwd_%d:\n", id)
+	fmt.Fprintf(t.w(), "\tmovb (%s), %%dl\n", scratchGPR)
+	fmt.Fprintf(t.w(), "\tmovb %%dl, (%s)\n", scratchGPR2)
+	fmt.Fprintf(t.w(), "\tdecq %s\n", scratchGPR)
+	fmt.Fprintf(t.w(), "\tdecq %s\n", scratchGPR2)
+	fmt.Fprintf(t.w(), "\tdecq %%rcx\n")
+	fmt.Fprintf(t.w(), "\tjnz .Lblit_bwd_%d\n", id)
+	fmt.Fprintf(t.w(), "\tjmp .Lblit_done_%d\n", id)
+	fmt.Fprintf(t.w(), ".Lblit_fwd_%d:\n", id)
+	fmt.Fprintf(t.w(), "\tmovq %%rdx, %%rcx\n")
+	fmt.Fprintf(t.w(), ".Lblit_fwd_loop_%d:\n", id)
+	fmt.Fprintf(t.w(), "\tmovb (%s), %%dl\n", scratchGPR)
+	fmt.Fprintf(t.w(), "\tmovb %%dl, (%s)\n", scratchGPR2)
+	fmt.Fprintf(t.w(), "\tincq %s\n", scratchGPR)
+	fmt.Fprintf(t.w(), "\tincq %s\n", scratchGPR2)
+	fmt.Fprintf(t.w(), "\tdecq %%rcx\n")
+	fmt.Fprintf(t.w(), "\tjnz .Lblit_fwd_loop_%d\n", id)
+	fmt.Fprintf(t.w(), ".Lblit_done_%d:\n", id)
+}
+
+// emitVaarg fetches the next value from a System V va_list. Integer values
+// come from the 48-byte GP save area, floats from the 176-byte SSE save area,
+// and both fall back to the overflow argument area.
+func (t *AMD64Target) emitVaarg(ins ir.Instruction, f *ir.Function) {
+	ap := t.intOperand(ins.Arg[0], ir.Kl, f, scratchGPR)
+	fmt.Fprintf(t.w(), "\tmovq %s, %%rcx\n", ap)
+	dst := t.reg(ins.To, ins.Cls, f)
+	off := 0
+	limit, inc := 48, 8
+	if ins.Cls.IsFloat() {
+		off = 4
+		limit, inc = 176, 16
+	}
+	id := t.labelSeq
+	t.labelSeq++
+	fmt.Fprintf(t.w(), "\tmovl %d(%%rcx), %%eax\n", off)
+	fmt.Fprintf(t.w(), "\tcmpl $%d, %%eax\n", limit)
+	fmt.Fprintf(t.w(), "\tjb .Lvaarg_reg_%d\n", id)
+	fmt.Fprintf(t.w(), "\tmovq 8(%%rcx), %%rdx\n")
+	fmt.Fprintf(t.w(), "\tleaq 8(%%rdx), %%r11\n")
+	fmt.Fprintf(t.w(), "\tmovq %%r11, 8(%%rcx)\n")
+	fmt.Fprintf(t.w(), "\t%s (%%rdx), %s\n", t.mov(ins.Cls), dst)
+	fmt.Fprintf(t.w(), "\tjmp .Lvaarg_done_%d\n", id)
+	fmt.Fprintf(t.w(), ".Lvaarg_reg_%d:\n", id)
+	fmt.Fprintf(t.w(), "\tmovq 16(%%rcx), %%rdx\n")
+	fmt.Fprintf(t.w(), "\taddq %%rax, %%rdx\n")
+	fmt.Fprintf(t.w(), "\taddl $%d, %%eax\n", inc)
+	fmt.Fprintf(t.w(), "\tmovl %%eax, %d(%%rcx)\n", off)
+	fmt.Fprintf(t.w(), "\t%s (%%rdx), %s\n", t.mov(ins.Cls), dst)
+	fmt.Fprintf(t.w(), ".Lvaarg_done_%d:\n", id)
+}
+
 func (t *AMD64Target) emitLoad(ins ir.Instruction, f *ir.Function) {
 	dst := t.reg(ins.To, ins.Cls, f)
-	addr := t.addr(ins.Arg[0], ins.Off)
+	addr := t.addr(ins.Arg[0], ins.Off, f)
 	mnemonic := t.mov(ins.Cls)
 	wide := ins.Cls == ir.Kl
 	switch ins.Op {
@@ -410,7 +650,7 @@ func (t *AMD64Target) emitLoad(ins ir.Instruction, f *ir.Function) {
 }
 
 func (t *AMD64Target) emitStore(ins ir.Instruction, f *ir.Function) {
-	addr := t.addr(ins.Arg[1], ins.Off)
+	addr := t.addr(ins.Arg[1], ins.Off, f)
 	cls := ins.Cls
 	switch ins.Op {
 	case ir.Ostoreb:

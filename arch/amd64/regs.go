@@ -66,8 +66,11 @@ func (t *AMD64Target) Registers() arch.RegConfig {
 		FPRMask: 0xff << 16,
 		CallerSaved: (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6) | (1 << 7) |
 			(1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (0xff << 16),
-		CallArgs: (1 << 1) | (1 << 2) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9) |
-			(0xff << 16),
+		// Argument registers are modeled by the explicit copies inserted by
+		// ABI lowering. Treating every possible argument register as live at
+		// each call would forbid all eight XMM registers and make values
+		// live just before a call uncolorable.
+		CallArgs:    0,
 		CalleeSaved: (1 << 3) | (1 << 5) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15),
 		// RAX, RCX, and RDX are reserved for the emitter's division,
 		// shift, and comparison sequences; R11 is the general scratch.
@@ -77,8 +80,11 @@ func (t *AMD64Target) Registers() arch.RegConfig {
 		FPRAllocOrder: []int{XMM0, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7},
 		GPRSpillLimit: 8,
 		FPRSpillLimit: 8,
-		CallLiveGPR:   2,
-		CallLiveFPR:   2,
+		// RBX and R12-R15 are the allocatable callee-saved GPRs. System V
+		// has no callee-saved XMM registers, so float values live across a
+		// call must always spill.
+		CallLiveGPR: 5,
+		CallLiveFPR: 0,
 	}
 }
 

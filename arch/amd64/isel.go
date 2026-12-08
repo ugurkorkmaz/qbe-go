@@ -2,6 +2,7 @@ package amd64
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
@@ -24,10 +25,21 @@ func (t *AMD64Target) intOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch
 		fmt.Fprintf(t.w(), "\tleaq %s(%%rip), %s\n", t.formatRef(r, ir.Kl, f), scratch64(scratch))
 		return scratch
 	case ir.RFrame, ir.RSlot, ir.RArg:
-		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(r, 0), scratch64(scratch))
+		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(r, 0, f), scratch64(scratch))
 		return scratch
 	}
 	return t.formatRef(r, cls, f)
+}
+
+// intRegOperand is like intOperand but guarantees a register result, which
+// is required by instructions such as movd/movq and cvtsi2*.
+func (t *AMD64Target) intRegOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch string) string {
+	src := t.intOperand(r, cls, f, scratch)
+	if strings.HasPrefix(src, "$") {
+		fmt.Fprintf(t.w(), "\tmov%s %s, %s\n", t.suffix(cls), src, scratch)
+		return scratch
+	}
+	return src
 }
 
 func (t *AMD64Target) floatOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch string) string {
@@ -63,8 +75,8 @@ func (t *AMD64Target) loadFloatConst(val uint64, cls ir.Class, scratch string) {
 		fmt.Fprintf(t.w(), "\tmovd %%r11d, %s\n", scratch)
 		return
 	}
-	fmt.Fprintf(t.w(), "\tmovabsq $%d, %%rax\n", val)
-	fmt.Fprintf(t.w(), "\tmovq %%rax, %s\n", scratch)
+	fmt.Fprintf(t.w(), "\tmovabsq $%d, %%r11\n", val)
+	fmt.Fprintf(t.w(), "\tmovq %%r11, %s\n", scratch)
 }
 
 func (t *AMD64Target) reg(r ir.Ref, cls ir.Class, f *ir.Function) string {
@@ -122,13 +134,20 @@ func (t *AMD64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 	}
 }
 
-func (t *AMD64Target) addr(r ir.Ref, off int32) string {
+func (t *AMD64Target) addr(r ir.Ref, off int32, f *ir.Function) string {
 	switch r.Kind {
 	case ir.RReg:
 		if int(off) == 0 {
 			return "(" + t.formatRef(r, ir.Kl, nil) + ")"
 		}
 		return fmt.Sprintf("%d(%s)", off, t.formatRef(r, ir.Kl, nil))
+	case ir.RCon, ir.RInt:
+		val := int64(int32(r.Val))
+		if r.Kind == ir.RCon {
+			val = int64(f.Constants[r.Val].Val)
+		}
+		fmt.Fprintf(t.w(), "\tmovabsq $%d, %%rax\n", val)
+		return fmt.Sprintf("%d(%%rax)", off)
 	case ir.RFrame:
 		return fmt.Sprintf("-%d(%%rbp)", int(r.Val)-int(off))
 	case ir.RSlot:
@@ -136,7 +155,11 @@ func (t *AMD64Target) addr(r ir.Ref, off int32) string {
 	case ir.RArg:
 		return fmt.Sprintf("%d(%%rbp)", 16+int(r.Val)+int(off))
 	case ir.RSym:
-		return fmt.Sprintf("%s(%%rip)", t.formatRef(r, ir.Kl, nil))
+		sym := t.formatRef(r, ir.Kl, nil)
+		if off != 0 {
+			return fmt.Sprintf("%s+%d(%%rip)", sym, off)
+		}
+		return fmt.Sprintf("%s(%%rip)", sym)
 	default:
 		t.fail("amd64: unsupported address %v", r.Kind)
 		return "0(%rbp)"
