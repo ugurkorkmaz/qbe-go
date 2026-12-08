@@ -2,7 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.10.0] - 2026-12-08
+
+This release promotes macOS ARM64, Linux ARM64, and Linux/System V AMD64 to
+production-supported status. Generated code now works in PIE executables and
+startup-loaded shared libraries on all three targets, including external data
+and initial-exec TLS. The 59-test corpus stays smaller than C QBE 1.3 on both
+architectures, and runtime remains at parity.
 
 ### Added
 
