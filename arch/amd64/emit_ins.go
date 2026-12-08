@@ -66,7 +66,7 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 	case ir.Otlsaddr:
 		t.emitTlsAddr(ins, f)
 	case ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
-		t.fail("amd64: dynamic alloc is not supported yet")
+		t.emitAlloc(ins, f)
 	case ir.Opar, ir.Oparc, ir.Opare, ir.Oarg, ir.Oargc, ir.Oarge, ir.Oargv,
 		ir.Ovastart, ir.Omadd, ir.Omsub:
 		t.fail("amd64: unsupported instruction %s", ins.Op)
@@ -531,6 +531,37 @@ func (t *AMD64Target) emitTlsAddr(ins ir.Instruction, f *ir.Function) {
 	fmt.Fprintf(t.w(), "\tleaq %s@tpoff(%%rax), %%rax\n", sym)
 	if dst != "%rax" {
 		fmt.Fprintf(t.w(), "\tmovq %%rax, %s\n", dst)
+	}
+}
+
+// emitAlloc performs a dynamic stack allocation. The size is rounded up to
+// 16 bytes so the stack stays call-aligned; the allocated block lives below
+// the current frame until the function returns.
+func (t *AMD64Target) emitAlloc(ins ir.Instruction, f *ir.Function) {
+	size := t.intOperand(ins.Arg[0], ir.Kl, f, scratchGPR2)
+	if strings.HasPrefix(size, "$") {
+		n := t.immValue(ins.Arg[0], f)
+		if n < 0 {
+			t.fail("amd64: negative alloc size")
+			return
+		}
+		n = (n + 15) &^ 15
+		if n > 2147483647 {
+			fmt.Fprintf(t.w(), "\tmovabsq $%d, %%rax\n", n)
+			fmt.Fprintf(t.w(), "\tsubq %%rax, %%rsp\n")
+		} else {
+			fmt.Fprintf(t.w(), "\tsubq $%d, %%rsp\n", n)
+		}
+	} else {
+		if size != scratchGPR2 {
+			fmt.Fprintf(t.w(), "\tmovq %s, %s\n", size, scratchGPR2)
+		}
+		fmt.Fprintf(t.w(), "\taddq $15, %s\n", scratchGPR2)
+		fmt.Fprintf(t.w(), "\tandq $-16, %s\n", scratchGPR2)
+		fmt.Fprintf(t.w(), "\tsubq %s, %%rsp\n", scratchGPR2)
+	}
+	if ins.To.Kind == ir.RReg {
+		fmt.Fprintf(t.w(), "\tmovq %%rsp, %s\n", t.reg(ins.To, ir.Kl, f))
 	}
 }
 

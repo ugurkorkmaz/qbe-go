@@ -299,6 +299,28 @@ export function w $main() {
 	}
 }
 
+func TestDynamicAlloc(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `export function w $main() {
+@start
+	%n =l copy 16
+	%p =l alloc8 %n
+	storew 41, %p
+	%p4 =l add %p, 4
+	storew 1, %p4
+	%a =w load %p
+	%b =w load %p4
+	%r =w add %a, %b
+	ret %r
+}
+`
+	if code := runSSA(t, src); code != 42 {
+		t.Fatalf("expected exit 42, got %d", code)
+	}
+}
+
 func TestTLS(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler available")

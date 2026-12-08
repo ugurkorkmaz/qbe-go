@@ -8,8 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - Linux/System V AMD64 target (`-t amd64`): scalar integer/float operations,
   SysV aggregate arguments and returns (register and memory), variadic
-  functions (`vastart`/`vaarg`), local-exec TLS, stack arguments, indirect
-  calls, conversions, blits, and the upstream QBE corpus.
+  functions (`vastart`/`vaarg`), local-exec TLS, dynamic stack allocation,
+  stack arguments, indirect calls, conversions, blits, and the upstream QBE
+  corpus.
 
 ### Changed
 
