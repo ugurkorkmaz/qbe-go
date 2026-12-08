@@ -19,7 +19,7 @@ func (ins Instruction) HasSideEffects() bool {
 		// registers by walking the full parameter list, so removing an
 		// unused parameter would shift every later parameter.
 		return true
-	case Oblit:
+	case Oblit, Oblitn:
 		return true
 	case Ovastart, Ovaarg:
 		return true

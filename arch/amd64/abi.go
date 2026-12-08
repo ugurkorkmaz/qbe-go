@@ -192,6 +192,7 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 		gp = 1
 	}
 	stack := 0
+	fpMoves := 0
 	variadic := false
 	hasEnv := false
 	var env ir.Ref
@@ -223,6 +224,7 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 					p.stage[n] = cls.IsFloat()
 					if cls.IsFloat() {
 						p.regs[n] = sysvFPR[fi]
+						fpMoves++
 						fi++
 					} else {
 						p.regs[n] = sysvGPR[gi]
@@ -247,6 +249,7 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 				if fp < len(sysvFPR) {
 					p.regs[0], p.nreg = sysvFPR[fp], 1
 					p.stage[0] = true
+					fpMoves++
 					fp++
 				} else {
 					p.onStack, p.stkOff, p.stkSize = true, stack, 8
@@ -267,6 +270,12 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 
 	if hasEnv && variadic {
 		t.fail("amd64: variadic calls with env are not supported")
+	}
+	if fpMoves <= 1 {
+		// One FP move cannot form a clobber cycle; skip memory staging.
+		for i := range plan {
+			plan[i].stage[0], plan[i].stage[1] = false, false
+		}
 	}
 
 	stackBytes := alignUpInt(stack, 16)
@@ -318,7 +327,7 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 				Arg: [3]ir.Ref{ir.PhysicalReg(RSP), ir.NewInt(int32(p.stkOff)), ir.Undef},
 			})
 			out = append(out, ir.Instruction{
-				Op: ir.Oblit, Cls: ir.Kx,
+				Op: ir.Oblitn, Cls: ir.Kx,
 				Arg: [3]ir.Ref{p.ins.Arg[1], addr, ir.NewInt(int32(p.stkSize))},
 			})
 			continue
@@ -531,7 +540,7 @@ func (t *AMD64Target) lowerRet(f *ir.Function, b *ir.Block) {
 				Arg: [3]ir.Ref{{Kind: ir.RFrame, Val: uint32(f.RetPtrSlot)}, ir.Undef, ir.Undef},
 			},
 			ir.Instruction{
-				Op: ir.Oblit, Cls: ir.Kx,
+				Op: ir.Oblitn, Cls: ir.Kx,
 				Arg: [3]ir.Ref{b.Jmp.Arg, sret, ir.NewInt(int32(ty.Size))},
 			},
 			ir.Instruction{
