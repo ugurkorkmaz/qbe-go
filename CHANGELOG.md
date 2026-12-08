@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.13.0] - 2026-12-08
+
+This release closes the remaining QBE 1.3 `common` data and debug metadata gaps.
+Common symbols now emit correct `.comm` directives, and `dbgfile`/`dbgloc`
+locations are preserved into `.file`/`.loc` output on ARM64 and AMD64.
 
 ### Added
 
@@ -17,6 +21,11 @@ All notable changes to this project will be documented in this file.
 
 - Debug metadata is preserved from QBE input instead of being discarded during
   parsing.
+
+### Changed
+
+- macOS CI for same-repository PRs now runs on a local Apple-silicon runner;
+  fork PRs continue to use GitHub-hosted macOS.
 
 ## [v0.12.0] - 2026-12-08
 
