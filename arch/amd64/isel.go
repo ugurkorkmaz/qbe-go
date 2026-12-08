@@ -26,7 +26,7 @@ func (t *AMD64Target) intOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch
 		}
 		return fmt.Sprintf("$%d", int32(val))
 	case ir.RSym:
-		fmt.Fprintf(t.w(), "\tleaq %s(%%rip), %s\n", t.formatRef(r, ir.Kl, f), scratch64(scratch))
+		t.emitSymAddr(scratch64(scratch), t.formatRef(r, ir.Kl, f))
 		return scratch
 	case ir.RFrame, ir.RSlot, ir.RArg:
 		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(r, 0, f), scratch64(scratch))
@@ -192,6 +192,10 @@ func (t *AMD64Target) addr(r ir.Ref, off int32, f *ir.Function) string {
 		return fmt.Sprintf("%d(%%rbp)", 16+int(r.Val)+int(off))
 	case ir.RSym:
 		sym := t.formatRef(r, ir.Kl, nil)
+		if t.symbolNeedsGOT(sym) {
+			fmt.Fprintf(t.w(), "\tmovq %s@GOTPCREL(%%rip), %%rcx\n", sym)
+			return fmt.Sprintf("%d(%%rcx)", off)
+		}
 		if off != 0 {
 			return fmt.Sprintf("%s+%d(%%rip)", sym, off)
 		}

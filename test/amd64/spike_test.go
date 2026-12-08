@@ -13,21 +13,27 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
-func runSSA(t *testing.T, src string) int {
+func compileSSA(t *testing.T, src string) []byte {
 	t.Helper()
 	var asm bytes.Buffer
 	target := &amd64.AMD64Target{Out: &asm}
 	if err := pipeline.CompileSSA([]byte(src), target); err != nil {
 		t.Fatalf("compile: %v\n%s", err, asm.String())
 	}
+	return asm.Bytes()
+}
+
+func runSSA(t *testing.T, src string) int {
+	t.Helper()
+	asm := compileSSA(t, src)
 	dir := t.TempDir()
 	asmPath := filepath.Join(dir, "out.s")
 	exePath := filepath.Join(dir, "out")
-	if err := os.WriteFile(asmPath, asm.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(asmPath, asm, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command("cc", "-o", exePath, asmPath).CombinedOutput(); err != nil {
-		t.Fatalf("assemble/link: %v\n%s\n%s", err, out, asm.String())
+		t.Fatalf("assemble/link: %v\n%s\n%s", err, out, asm)
 	}
 	cmd := exec.Command(exePath)
 	if err := cmd.Run(); err != nil {
@@ -338,6 +344,91 @@ export function w $main() {
 `
 	if code := runSSA(t, src); code != 42 {
 		t.Fatalf("expected exit 42, got %d", code)
+	}
+}
+
+func TestSharedLibraryPIC(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `export data $msg = { b "ok", b 0 }
+thread data $tlsv = { w 7 }
+export function w $value() {
+@start
+	%p =l add thread $tlsv, 0
+	%v =w load %p
+	ret %v
+}
+export function l $addr() {
+@start
+	ret $msg
+}
+`
+	asm := compileSSA(t, src)
+	dir := t.TempDir()
+	asmPath := filepath.Join(dir, "lib.s")
+	mainPath := filepath.Join(dir, "main.c")
+	libPath := filepath.Join(dir, "libqbe.so")
+	exePath := filepath.Join(dir, "app")
+	if err := os.WriteFile(asmPath, asm, 0644); err != nil {
+		t.Fatal(err)
+	}
+	main := `#include <stdio.h>
+extern int value(void);
+extern const char *addr(void);
+int main(void) { printf("%d %s\n", value(), addr()); return 0; }
+`
+	if err := os.WriteFile(mainPath, []byte(main), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cc", "-shared", "-fPIC", "-o", libPath, asmPath).CombinedOutput(); err != nil {
+		t.Fatalf("shared link: %v\n%s\n%s", err, out, asm)
+	}
+	link := exec.Command("cc", "-o", exePath, mainPath,
+		"-L"+dir, "-lqbe", "-Wl,-rpath,"+dir)
+	if out, err := link.CombinedOutput(); err != nil {
+		t.Fatalf("main link: %v\n%s", err, out)
+	}
+	out, err := exec.Command(exePath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	if string(out) != "7 ok\n" {
+		t.Fatalf("unexpected output: %q", out)
+	}
+}
+
+func TestExternalTLS(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler available")
+	}
+	const src = `export function w $get() {
+@start
+	%p =l add thread $ext, 0
+	%v =w load %p
+	ret %v
+}
+`
+	asm := compileSSA(t, src)
+	dir := t.TempDir()
+	asmPath := filepath.Join(dir, "out.s")
+	mainPath := filepath.Join(dir, "main.c")
+	exePath := filepath.Join(dir, "app")
+	if err := os.WriteFile(asmPath, asm, 0644); err != nil {
+		t.Fatal(err)
+	}
+	main := `__thread int ext = 9;
+extern int get(void);
+int main(void) { return get() != 9; }
+`
+	if err := os.WriteFile(mainPath, []byte(main), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cc", "-o", exePath, asmPath, mainPath).CombinedOutput(); err != nil {
+		t.Fatalf("link: %v\n%s\n%s", err, out, asm)
+	}
+	if out, err := exec.Command(exePath).CombinedOutput(); err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
 	}
 }
 

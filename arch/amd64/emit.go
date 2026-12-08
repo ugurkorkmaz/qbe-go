@@ -13,6 +13,7 @@ func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 	t.fpConsts = make(map[fpConstKey]string)
 	t.fpOrder = t.fpOrder[:0]
 	t.fpSeq = 0
+	t.markSymbol(f.Name, f.Exported)
 	pfx := ""
 	fmt.Fprintf(t.w(), ".section .note.GNU-stack,\"\",@progbits\n")
 	fmt.Fprintf(t.w(), ".text\n")
@@ -258,5 +259,6 @@ func (t *AMD64Target) emitData(d *ir.Data) {
 }
 
 func (t *AMD64Target) EmitData(d *ir.Data) {
+	t.markSymbol(d.Label, d.Exported)
 	t.emitData(d)
 }
