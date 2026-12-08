@@ -54,6 +54,20 @@ Low-level packages (`opt`, `codegen`, `analysis`, `util`) are public so the
 pipeline can be embedded and extended. Their individual functions may change
 more often than the high-level `pipeline.CompileSSA` entry point.
 
+### Recommended entry points
+
+- **Standalone compiler:** `cmd/qbe-go` (CLI) or `pipeline.CompileSSA` (text
+  input).
+- **Frontend integration:** build `ir.Function` values with `builder` or your
+  own frontend, run `analysis.SSA`, then `pipeline.CompileFunction`.
+- **Custom passes:** import `analysis` and `opt`, and preserve the pipeline
+  ordering documented in [`architecture.md`](architecture.md).
+- **Custom targets:** implement `arch.Target`; use `arch/arm64` or
+  `arch/amd64` as a reference.
+
+All exported declarations in these packages carry Go doc comments. Target
+internals and test-only helpers are deliberately unexported.
+
 ## Deprecation policy
 
 Before v1.0:

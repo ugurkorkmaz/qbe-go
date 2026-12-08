@@ -29,6 +29,8 @@ func (t *ARM64Target) emitPlatformPreamble() {
 //
 // Emit returns the first unsupported-opcode error instead of silently writing
 // an instruction that the CPU cannot execute.
+// Emit writes one function as Mach-O or ELF assembly. globals maps RSym
+// indexes to symbol names.
 func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
 	pfx := t.symPrefix()
@@ -61,12 +63,12 @@ func (t *ARM64Target) Emit(f *ir.Function, globals []string) error {
 		t.emitFrameAlloc(frameSize)
 	}
 
-	t.CurrentGlobals = globals
+	t.currentGlobals = globals
 
 	for i, b := range f.Blocks {
 		fmt.Fprintf(t.w(), "%s%s_%d:\t// @%s\n", t.labelPrefix(), f.Name, b.Id, b.Name)
 
-		t.PendingCmp = nil
+		t.pendingCmp = nil
 		for _, ins := range b.Ins {
 			t.emitInstructionDebug(f, ins)
 			t.emitIns(ins, f)
@@ -142,11 +144,11 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block) {
 		lblPrefix = "L"
 	}
 
-	if b.Jmp.Type == ir.Jjnz && t.PendingCmp != nil && t.PendingCmp.To == b.Jmp.Arg {
+	if b.Jmp.Type == ir.Jjnz && t.pendingCmp != nil && t.pendingCmp.To == b.Jmp.Arg {
 		// Branch fusion: cmp + b.cond. When one arm is the following block,
 		// invert the condition and leave the other arm as the fallthrough.
-		t.emitCmpOnly(*t.PendingCmp, f)
-		cond := swappedCmpCond(t.cmpCond(t.PendingCmp.Op), *t.PendingCmp)
+		t.emitCmpOnly(*t.pendingCmp, f)
+		cond := swappedCmpCond(t.cmpCond(t.pendingCmp.Op), *t.pendingCmp)
 		switch {
 		case b.S2 == next:
 			fmt.Fprintf(t.w(), "\tb.%s %s%s_%d\n", cond, lblPrefix, f.Name, b.S1.Id)
@@ -156,11 +158,11 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block) {
 			fmt.Fprintf(t.w(), "\tb.%s %s%s_%d\n", cond, lblPrefix, f.Name, b.S1.Id)
 			fmt.Fprintf(t.w(), "\tb %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
 		}
-		t.PendingCmp = nil
+		t.pendingCmp = nil
 		return
 	}
 
-	t.flushPendingCmp(f)
+	t.flushpendingCmp(f)
 
 	switch b.Jmp.Type {
 	case ir.Jret, ir.Jretw, ir.Jretl, ir.Jrets, ir.Jretd:
@@ -268,11 +270,11 @@ func (t *ARM64Target) emitEpilogue(f *ir.Function) {
 	fmt.Fprintf(t.w(), "\tret\n")
 }
 
-// flushPendingCmp materializes a delayed comparison as a normal cset result.
-func (t *ARM64Target) flushPendingCmp(f *ir.Function) {
-	if t.PendingCmp != nil {
-		ins := *t.PendingCmp
-		t.PendingCmp = nil
+// flushpendingCmp materializes a delayed comparison as a normal cset result.
+func (t *ARM64Target) flushpendingCmp(f *ir.Function) {
+	if t.pendingCmp != nil {
+		ins := *t.pendingCmp
+		t.pendingCmp = nil
 		t.emitInsDirect(ins, f)
 	}
 }
@@ -517,8 +519,8 @@ func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 	case ir.RSym:
 		idx := int(r.Val)
 		name := fmt.Sprintf("sym_%d", r.Val)
-		if idx < len(t.CurrentGlobals) {
-			name = t.CurrentGlobals[idx]
+		if idx < len(t.currentGlobals) {
+			name = t.currentGlobals[idx]
 		}
 		return t.symPrefix() + name
 	default:
@@ -527,6 +529,7 @@ func (t *ARM64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 }
 
 // EmitData writes one global object using the target object format.
+// EmitData writes one global data object using the selected object format.
 func (t *ARM64Target) EmitData(d *ir.Data) {
 	t.markSymbol(d.Label, d.Exported || d.Common)
 	t.emitPlatformPreamble()

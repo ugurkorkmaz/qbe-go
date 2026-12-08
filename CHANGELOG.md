@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Completed the public API documentation audit: every exported package,
+  type, function, method, field, variable, and constant now has a Go doc
+  comment.
+- Unexported target-internal ARM64/AMD64 state (`CurrentGlobals`, pending
+  comparison state) and ARM64 ABI classification constants that were never
+  usable outside the target.
+
+### Removed
+
+- Removed the unused `ir.GetTyp` stub and the unused `ir.ConZ` convenience
+  variable.
+- Removed unused ARM64 register-bound helpers (`GPR0`, `NGPR`, `FPR0`, `NFPR`).
+
 ## [v0.14.1] - 2026-12-09
 
 Performance patch for large legacy inputs. Register-coloring output and corpus

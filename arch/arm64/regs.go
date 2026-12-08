@@ -95,13 +95,8 @@ var gpr32Names = []string{
 var paramGPR = []int{X0, X1, X2, X3, X4, X5, X6, X7}
 var paramFPR = []int{V0, V1, V2, V3, V4, V5, V6, V7}
 
-// Register file bounds used by codegen and spilling.
-func (t *ARM64Target) GPR0() int { return X0 }
-func (t *ARM64Target) NGPR() int { return 31 }
-func (t *ARM64Target) FPR0() int { return V0 }
-func (t *ARM64Target) NFPR() int { return 32 }
-
-// RegName converts a numeric register ID to an assembly name.
+// RegName converts a numeric register ID to an assembly name. GPRs use
+// x0..x30/sp and FPRs use d0..d31.
 func (t *ARM64Target) RegName(r int) string {
 	if r >= 0 && r < 32 {
 		return gprNames[r]

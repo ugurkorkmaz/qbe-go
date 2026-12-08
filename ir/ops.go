@@ -184,6 +184,7 @@ var opNames = map[Opcode]string{
 	Otlsaddr: "tlsaddr",
 }
 
+// String returns the QBE spelling of an opcode, or "opN" for an unknown opcode.
 func (o Opcode) String() string {
 	if name, ok := opNames[o]; ok {
 		return name

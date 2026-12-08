@@ -17,14 +17,14 @@ type DataItem struct {
 
 // Data is a global data object such as a string or a global array.
 type Data struct {
-	Label        string
-	Exported     bool
-	Thread       bool // emit as thread-local storage (Mach-O TLS on Apple)
-	Common       bool // emit as a common symbol rather than initialized data
-	Section      string
-	SectionFlags string
-	Align        uint64 // required byte alignment, or zero for the QBE default
-	Items        []DataItem
+	Label        string     // source-level symbol name without $
+	Exported     bool       // symbol is externally visible
+	Thread       bool       // emit as thread-local storage (Mach-O TLS on Apple)
+	Common       bool       // emit as a common symbol rather than initialized data
+	Section      string     // explicit section name, or empty for the default
+	SectionFlags string     // ELF section flags, when Section is set
+	Align        uint64     // required byte alignment, or zero for the QBE default
+	Items        []DataItem // contents in source order
 }
 
 // CommonSize returns the number of zero bytes in a common data definition.
@@ -72,7 +72,7 @@ func (d *Data) CommonSize() (uint64, bool) {
 // Program is a convenience container for a whole compilation unit.
 // The CLI currently keeps functions and data separately in the parser.
 type Program struct {
-	Functions []*Function
-	Data      []*Data
-	Globals   []string // symbol table (index -> name)
+	Functions []*Function // functions in source order
+	Data      []*Data     // global data objects in source order
+	Globals   []string    // symbol table (index -> name)
 }

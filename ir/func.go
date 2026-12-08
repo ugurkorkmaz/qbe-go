@@ -13,7 +13,7 @@ const (
 // Use is one entry in Temporary.Uses. It lets an optimization find the
 // instruction or phi that consumes a value without rescanning the function.
 type Use struct {
-	Kind UseKind
+	Kind UseKind      // kind of use (phi, instruction, or jump)
 	Bid  uint32       // block ID
 	Ins  *Instruction // set when Kind == UIns
 	Phi  *Phi         // set when Kind == UPhi
@@ -26,28 +26,28 @@ type Use struct {
 // for physical-register placeholders, so user temporaries normally start at
 // 64.
 type Function struct {
-	Name         string
-	Exported     bool
-	Section      string
-	SectionFlags string
-	Start        *Block
+	Name         string   // source-level function name without $
+	Exported     bool     // symbol is externally visible
+	Section      string   // explicit section name, or empty for the default
+	SectionFlags string   // ELF section flags, when Section is set
+	Start        *Block   // entry block
 	Blocks       []*Block // reverse postorder after FillRPO
 	DebugFiles   []string // dbgfile paths indexed by DebugLoc.File-1
 
-	Temps     []Temporary
-	Constants []Constant
+	Temps     []Temporary // indexed by RTmp Ref.Val
+	Constants []Constant  // indexed by RCon Ref.Val
 
 	// Counters used while building and for allocating analysis arrays.
-	NTmp uint32
-	NCon uint32
-	NBlk uint32
+	NTmp uint32 // number of allocated temporaries
+	NCon uint32 // number of constant-table entries
+	NBlk uint32 // number of blocks
 
 	// RetTy is an index into Types for an aggregate return, or -1 for a
 	// scalar/void return. RetCls describes a scalar return class.
-	RetTy   int
-	RetCls  Class
-	RetVoid bool
-	Types   []Type
+	RetTy   int    // aggregate return type index, or -1
+	RetCls  Class  // scalar return class
+	RetVoid bool   // function returns no value
+	Types   []Type // aggregate type table
 
 	// Physical callee-saved registers actually used; populated by the RA.
 	CalleeSaved []int
@@ -69,22 +69,22 @@ type Function struct {
 
 // Temporary is the metadata attached to one SSA value.
 type Temporary struct {
-	Name string
-	Cls  Class
-	Slot int    // spill slot index, or -1 when the value stays in a register
-	Cost uint32 // rough spill cost; higher means more expensive to spill
-	NDef uint32
-	NUse uint32
-	Def  *Instruction
-	Uses []Use
+	Name string       // source-level name, usually without the leading %
+	Cls  Class        // value class
+	Slot int          // spill slot index, or -1 when the value stays in a register
+	Cost uint32       // rough spill cost; higher means more expensive to spill
+	NDef uint32       // number of definitions
+	NUse uint32       // number of uses
+	Def  *Instruction // defining instruction, or nil for a phi
+	Uses []Use        // instructions and phis that consume the value
 }
 
 // Constant stores a raw constant bit pattern. The interpretation (integer,
 // float, double, or symbol address) comes from the instruction class/ref
 // context, not from Constant itself.
 type Constant struct {
-	Kind uint8
-	Val  uint64
+	Kind uint8  // reserved frontend tag; zero for raw QBE constants
+	Val  uint64 // raw bit pattern
 }
 
 // NewTmp allocates a new temporary and returns its RTmp reference.

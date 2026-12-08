@@ -7,8 +7,8 @@ import (
 
 // Builder appends blocks and instructions to a Function.
 type Builder struct {
-	Func *ir.Function
-	cur  *ir.Block // block currently receiving instructions
+	Func *ir.Function // function being built
+	cur  *ir.Block    // block currently receiving instructions
 }
 
 // NewBuilder creates a function with temp IDs 0..63 reserved.
@@ -63,24 +63,28 @@ func (b *Builder) Add(cls ir.Class, l, r ir.Ref) ir.Ref {
 	return to
 }
 
+// Sub emits integer subtraction and returns the result temporary.
 func (b *Builder) Sub(cls ir.Class, l, r ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Osub, cls, to, l, r, ir.Undef)
 	return to
 }
 
+// Mul emits integer multiplication and returns the result temporary.
 func (b *Builder) Mul(cls ir.Class, l, r ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Omul, cls, to, l, r, ir.Undef)
 	return to
 }
 
+// Neg emits integer or floating-point negation and returns the result.
 func (b *Builder) Neg(cls ir.Class, src ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oneg, cls, to, src, ir.Undef, ir.Undef)
 	return to
 }
 
+// Load emits a full-width load of class cls from addr.
 func (b *Builder) Load(cls ir.Class, addr ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oload, cls, to, addr, ir.Undef, ir.Undef)
@@ -89,36 +93,42 @@ func (b *Builder) Load(cls ir.Class, addr ir.Ref) ir.Ref {
 
 // Narrow loads: SB/SH are sign-extending, UB/UH are zero-extending,
 // SW/UW widen a 32-bit memory value to 64 bits. cls is the result class.
+// LoadSB emits a sign-extending byte load and returns the result.
 func (b *Builder) LoadSB(cls ir.Class, addr ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oloadsb, cls, to, addr, ir.Undef, ir.Undef)
 	return to
 }
 
+// LoadUB emits a zero-extending byte load and returns the result.
 func (b *Builder) LoadUB(cls ir.Class, addr ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oloadub, cls, to, addr, ir.Undef, ir.Undef)
 	return to
 }
 
+// LoadSH emits a sign-extending halfword load and returns the result.
 func (b *Builder) LoadSH(cls ir.Class, addr ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oloadsh, cls, to, addr, ir.Undef, ir.Undef)
 	return to
 }
 
+// LoadUH emits a zero-extending halfword load and returns the result.
 func (b *Builder) LoadUH(cls ir.Class, addr ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oloaduh, cls, to, addr, ir.Undef, ir.Undef)
 	return to
 }
 
+// LoadSW emits a sign-extending 32-bit load widened to a long.
 func (b *Builder) LoadSW(addr ir.Ref) ir.Ref {
 	to := b.Tmp("", ir.Kl)
 	b.Ins(ir.Oloadsw, ir.Kl, to, addr, ir.Undef, ir.Undef)
 	return to
 }
 
+// LoadUW emits a zero-extending 32-bit load widened to a long.
 func (b *Builder) LoadUW(addr ir.Ref) ir.Ref {
 	to := b.Tmp("", ir.Kl)
 	b.Ins(ir.Oloaduw, ir.Kl, to, addr, ir.Undef, ir.Undef)
@@ -127,36 +137,42 @@ func (b *Builder) LoadUW(addr ir.Ref) ir.Ref {
 
 // Extension helpers sign/zero-extend narrow integer values. The result
 // class is given by the caller.
+// ExtSB sign-extends a byte value to class cls.
 func (b *Builder) ExtSB(cls ir.Class, src ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oextsb, cls, to, src, ir.Undef, ir.Undef)
 	return to
 }
 
+// ExtUB zero-extends a byte value to class cls.
 func (b *Builder) ExtUB(cls ir.Class, src ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oextub, cls, to, src, ir.Undef, ir.Undef)
 	return to
 }
 
+// ExtSH sign-extends a halfword value to class cls.
 func (b *Builder) ExtSH(cls ir.Class, src ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oextsh, cls, to, src, ir.Undef, ir.Undef)
 	return to
 }
 
+// ExtUH zero-extends a halfword value to class cls.
 func (b *Builder) ExtUH(cls ir.Class, src ir.Ref) ir.Ref {
 	to := b.Tmp("", cls)
 	b.Ins(ir.Oextuh, cls, to, src, ir.Undef, ir.Undef)
 	return to
 }
 
+// ExtSW sign-extends a 32-bit value to a long.
 func (b *Builder) ExtSW(src ir.Ref) ir.Ref {
 	to := b.Tmp("", ir.Kl)
 	b.Ins(ir.Oextsw, ir.Kl, to, src, ir.Undef, ir.Undef)
 	return to
 }
 
+// ExtUW zero-extends a 32-bit value to a long.
 func (b *Builder) ExtUW(src ir.Ref) ir.Ref {
 	to := b.Tmp("", ir.Kl)
 	b.Ins(ir.Oextuw, ir.Kl, to, src, ir.Undef, ir.Undef)

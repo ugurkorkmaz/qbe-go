@@ -12,12 +12,13 @@ import (
 // Apple selects Mach-O emission and Apple's variadic conventions. The zero
 // value emits Linux ELF/AAPCS64 assembly.
 type ARM64Target struct {
-	Apple            bool
-	Debug            bool     // emit source line directives
-	SourceFile       string   // source path used by debug line directives
-	CurrentGlobals   []string // globals list used to resolve RSym references
-	Out              io.Writer
-	PendingCmp       *ir.Instruction // comparison delayed for branch fusion
+	Apple      bool      // select Mach-O and Apple's variadic conventions
+	Debug      bool      // emit .file/.loc source line directives
+	SourceFile string    // source path used by debug line directives
+	Out        io.Writer // assembly sink; stdout when nil
+
+	currentGlobals   []string        // globals list used to resolve RSym references
+	pendingCmp       *ir.Instruction // comparison delayed for branch fusion
 	blitSeq          uint32          // unique labels for inline blit loops
 	fileEmitted      bool            // .file directive has been written
 	debugSeen        map[uint32]bool // emitted dbgfile ids
@@ -40,7 +41,8 @@ func (t *ARM64Target) w() io.Writer {
 	return os.Stdout
 }
 
-// Name returns the CLI target name.
+// Name returns the CLI target name: "arm64_apple" for Apple mode and
+// "arm64" for Linux ELF mode.
 func (t *ARM64Target) Name() string {
 	if t.Apple {
 		return "arm64_apple"
@@ -64,7 +66,8 @@ func (t *ARM64Target) labelPrefix() string {
 	return ".L"
 }
 
-// DefineSymbol implements arch.SymbolDefiner for pipeline pre-registration.
+// DefineSymbol implements arch.SymbolDefiner so code emission can choose
+// direct or GOT-based addressing before functions are emitted.
 func (t *ARM64Target) DefineSymbol(name string, exported bool) {
 	t.markSymbol(name, exported)
 }

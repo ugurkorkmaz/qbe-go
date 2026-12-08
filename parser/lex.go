@@ -42,9 +42,9 @@ const (
 // $global/%local/@block tokens, the decoded bytes for strings, and the raw
 // spelling for numbers.
 type Token struct {
-	Kind TokenKind
-	Val  string
-	Line int
+	Kind TokenKind // lexical class
+	Val  string    // text payload, with sigils removed where applicable
+	Line int       // 1-based source line
 }
 
 // Lexer is a small hand-written scanner. It ignores whitespace and # comments.

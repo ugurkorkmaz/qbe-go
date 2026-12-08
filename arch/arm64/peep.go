@@ -9,6 +9,8 @@ import (
 // It uses Temporary.Def/NUse, so analysis.FillUse must have run first
 // (analysis.SSA and analysis.Prepare both do this). Removed multiplication
 // instructions are changed to Onop and removed later by DCE.
+// Simplify applies ARM64 peepholes such as madd/msub fusion and address
+// folding before generic optimization and register allocation.
 func (t *ARM64Target) Simplify(f *ir.Function) {
 	for _, b := range f.Blocks {
 		for i := range b.Ins {

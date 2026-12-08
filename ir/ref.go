@@ -48,18 +48,13 @@ const (
 //	Ref{Kind: RReg, Val: 19}   // x19 on ARM64
 //	Undef                      // no value
 type Ref struct {
-	Kind RefKind
-	Val  uint32
+	Kind RefKind // interpretation of Val
+	Val  uint32  // temporary index, constant index, register ID, or payload
 }
 
-var (
-	// Undef is used for unused instruction arguments and instructions
-	// without a result.
-	Undef = Ref{Kind: RUndef}
-	// ConZ is a convenience reference to constant table entry 1. It is
-	// mainly useful in small tests; normal code should use Builder.Con.
-	ConZ = Ref{Kind: RCon, Val: 1}
-)
+// Undef is used for unused instruction arguments and instructions without a
+// result.
+var Undef = Ref{Kind: RUndef}
 
 // IsUndef reports whether the reference means "no value".
 func (r Ref) IsUndef() bool {
@@ -76,6 +71,8 @@ func (r Ref) IsCon() bool {
 	return r.Kind == RCon
 }
 
+// String formats a reference for diagnostics and IR dumps. The spelling is
+// not QBE syntax for every kind; use Function.Dump for readable QBE-like IR.
 func (r Ref) String() string {
 	switch r.Kind {
 	case RTmp:

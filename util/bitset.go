@@ -9,8 +9,8 @@ import "math/bits"
 // convenient when analysis sets were allocated before new temporaries were
 // created.
 type BitSet struct {
-	Words []uint64
-	Size  uint32 // number of addressable bits
+	Words []uint64 // packed 64-bit words
+	Size  uint32   // number of addressable bits
 }
 
 // NewBitSet creates a set that can hold size bits.
