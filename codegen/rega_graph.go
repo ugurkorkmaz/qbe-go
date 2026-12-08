@@ -4,6 +4,7 @@ import (
 	"math/bits"
 	"sort"
 
+	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/util"
@@ -39,10 +40,13 @@ type graphGroup struct {
 // allocateGraph runs the global allocator. It returns false without changing
 // the IR if the graph cannot be colored; Allocate treats that as an invariant
 // violation.
-func (ra *RegAllocator) allocateGraph() bool {
+func (ra *RegAllocator) allocateGraph() (bool, []uint32) {
 	if ra.F.NTmp == 0 {
-		return true
+		return true, nil
 	}
+	// Spilling and ABI lowering can add instructions after the last liveness
+	// pass. Recompute block live sets before building the interference graph.
+	analysis.Liveness(ra.F)
 
 	// Store and blit instructions use the zero Ref for "no result". Temp 0 is
 	// a reserved placeholder, so normalize it before it is mistaken for a
@@ -76,13 +80,14 @@ func (ra *RegAllocator) allocateGraph() bool {
 
 	// First try full move coalescing. If that over-constrains the graph rather
 	// than exposing another free color, retry with independent copy nodes.
-	if ga.colorAndRewrite(pairs, true) {
-		return true
+	if ok, _ := ga.colorAndRewrite(pairs, true); ok {
+		return true, nil
 	}
-	if ga.colorAndRewrite(pairs, false) {
-		return true
+	if ok, spill := ga.colorAndRewrite(pairs, false); ok {
+		return true, nil
+	} else {
+		return false, spill
 	}
-	return false
 }
 
 func refsMask(regs []int) uint64 {
@@ -413,14 +418,37 @@ func (ga *graphAllocator) setPrefer(t uint32, reg int) {
 
 // colorAndRewrite builds coalescing groups, colors them, and only then mutates
 // the IR. A failed attempt is side-effect free.
-func (ga *graphAllocator) colorAndRewrite(pairs [][2]uint32, coalesce bool) bool {
+func (ga *graphAllocator) colorAndRewrite(pairs [][2]uint32, coalesce bool) (bool, []uint32) {
 	groups, tempGroup, groupAdj, adjWords := ga.buildGroups(pairs, coalesce)
 	if len(groups) == 0 {
-		return true
+		return true, nil
 	}
-	colors, ok := ga.colorGroups(groups, groupAdj, adjWords)
+	colors, ok, badGroup := ga.colorGroups(groups, groupAdj, adjWords)
 	if !ok {
-		return false
+		var spill []uint32
+		if badGroup >= 0 {
+			// Spill the uncolorable group and its adjacent groups. The
+			// failing group is often a short-lived reload; spilling only it
+			// would replace it with another reload while leaving the
+			// surrounding clique intact.
+			targets := map[int]bool{badGroup: true}
+			for wi, word := range groupAdj[badGroup*adjWords : (badGroup+1)*adjWords] {
+				for word != 0 {
+					bit := bits.TrailingZeros64(word)
+					nb := wi*64 + bit
+					if nb < len(groups) {
+						targets[nb] = true
+					}
+					word &^= uint64(1) << uint(bit)
+				}
+			}
+			for t := uint32(0); t < ga.n; t++ {
+				if ga.present[t] && targets[tempGroup[t]] {
+					spill = append(spill, t)
+				}
+			}
+		}
+		return false, spill
 	}
 
 	tempColor := make([]int, ga.n)
@@ -431,7 +459,7 @@ func (ga *graphAllocator) colorAndRewrite(pairs [][2]uint32, coalesce bool) bool
 	}
 	ga.rewrite(tempColor)
 	ga.recordCalleeSaved()
-	return true
+	return true, nil
 }
 
 func (ga *graphAllocator) buildGroups(pairs [][2]uint32, coalesce bool) ([]graphGroup, []int, []uint64, int) {
@@ -559,7 +587,7 @@ func (ga *graphAllocator) buildGroups(pairs [][2]uint32, coalesce bool) ([]graph
 	return groups, tempGroup, groupAdj, adjWords
 }
 
-func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, adjWords int) ([]int, bool) {
+func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, adjWords int) ([]int, bool, int) {
 	ng := len(groups)
 	gprAllowed := refsMask(ga.regs.GPRAllocOrder)
 	fprAllowed := refsMask(ga.regs.FPRAllocOrder)
@@ -575,7 +603,7 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 		}
 		mask &^= groups[i].forbidden
 		if mask == 0 {
-			return nil, false
+			return nil, false, i
 		}
 		masks[i] = mask
 		degree := 0
@@ -603,7 +631,7 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 			}
 			avail := masks[i] &^ used[i]
 			if avail == 0 {
-				return nil, false
+				return nil, false, i
 			}
 			sat := bits.OnesCount64(used[i])
 			availCount := bits.OnesCount64(avail)
@@ -619,7 +647,7 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 			}
 		}
 		if best == -1 {
-			return nil, false
+			return nil, false, -1
 		}
 
 		avail := masks[best] &^ used[best]
@@ -640,7 +668,7 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 			}
 		}
 		if chosen == -1 {
-			return nil, false
+			return nil, false, best
 		}
 
 		bit := regBit(chosen)
@@ -657,7 +685,7 @@ func (ga *graphAllocator) colorGroups(groups []graphGroup, groupAdj []uint64, ad
 		}
 		remaining--
 	}
-	return colors, true
+	return colors, true, -1
 }
 
 func (ga *graphAllocator) rewrite(tempColor []int) {

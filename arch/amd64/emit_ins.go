@@ -80,20 +80,53 @@ func (t *AMD64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 }
 
 func (t *AMD64Target) emitAddr(ins ir.Instruction, f *ir.Function) {
-	base := t.formatRef(ins.Arg[0], ir.Kl, f)
-	index := t.formatRef(ins.Arg[1], ir.Kl, f)
 	scale := int(t.immValue(ins.Arg[2], f))
-	if !strings.HasPrefix(base, "%") || !strings.HasPrefix(index, "%") ||
-		(scale != 1 && scale != 2 && scale != 4 && scale != 8) {
-		t.fail("amd64: invalid folded address")
+	if scale != 1 && scale != 2 && scale != 4 && scale != 8 {
+		t.fail("amd64: invalid folded address scale %d", scale)
 		return
 	}
 	dst := t.reg(ins.To, ir.Kl, f)
+	baseRef, indexRef := ins.Arg[0], ins.Arg[1]
+	baseVal, baseImm := addressImm(baseRef, f)
+	indexVal, indexImm := addressImm(indexRef, f)
+
+	switch {
+	case baseImm && indexImm:
+		val := baseVal + indexVal*int64(scale) + int64(ins.Off)
+		t.emitInt64Const(ins.To, uint64(val), f)
+		return
+	case indexImm && !baseImm && baseRef.Kind == ir.RReg:
+		disp := indexVal*int64(scale) + int64(ins.Off)
+		fmt.Fprintf(t.w(), "\tleaq %d(%s), %s\n", disp, t.formatRef(baseRef, ir.Kl, f), dst)
+		return
+	case baseImm && !indexImm && indexRef.Kind == ir.RReg:
+		disp := baseVal + int64(ins.Off)
+		fmt.Fprintf(t.w(), "\tleaq %d(,%s,%d), %s\n", disp, t.formatRef(indexRef, ir.Kl, f), scale, dst)
+		return
+	}
+
+	base := t.formatRef(baseRef, ir.Kl, f)
+	index := t.formatRef(indexRef, ir.Kl, f)
+	if !strings.HasPrefix(base, "%") || !strings.HasPrefix(index, "%") {
+		t.fail("amd64: invalid folded address")
+		return
+	}
 	if ins.Off != 0 {
 		fmt.Fprintf(t.w(), "\tleaq %d(%s,%s,%d), %s\n", ins.Off, base, index, scale, dst)
 		return
 	}
 	fmt.Fprintf(t.w(), "\tleaq (%s,%s,%d), %s\n", base, index, scale, dst)
+}
+
+// addressImm returns the integer value of a constant address operand.
+func addressImm(r ir.Ref, f *ir.Function) (int64, bool) {
+	switch r.Kind {
+	case ir.RInt:
+		return int64(int32(r.Val)), true
+	case ir.RCon:
+		return int64(f.Constants[r.Val].Val), true
+	}
+	return 0, false
 }
 
 func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
@@ -129,6 +162,9 @@ func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 		t.emitSymAddr(dst, t.formatRef(src, ir.Kl, f))
 	case ir.RFrame, ir.RSlot, ir.RArg:
 		fmt.Fprintf(t.w(), "\tleaq %s, %s\n", t.addr(src, 0, f), dst)
+	case ir.RUndef:
+		// Copying undef defines no value; phi elimination can emit such
+		// copies for edges that never observe the result.
 	default:
 		t.fail("amd64: unsupported copy source %v", src.Kind)
 	}
@@ -257,18 +293,23 @@ func (t *AMD64Target) emitDiv(ins ir.Instruction, f *ir.Function) {
 func (t *AMD64Target) emitShift(ins ir.Instruction, f *ir.Function) {
 	op := map[ir.Opcode]string{ir.Osar: "sar", ir.Oshr: "shr", ir.Oshl: "shl"}[ins.Op]
 	dst := t.reg(ins.To, ins.Cls, f)
-	src := t.intOperand(ins.Arg[0], ins.Cls, f, t.operandScratch(ins.Cls, false))
-	fmt.Fprintf(t.w(), "\tmov%s %s, %s\n", t.suffix(ins.Cls), src, dst)
+	ts := t.suffix(ins.Cls)
 	if ins.Arg[1].Kind == ir.RInt || ins.Arg[1].Kind == ir.RCon {
+		src := t.intOperand(ins.Arg[0], ins.Cls, f, t.operandScratch(ins.Cls, false))
+		fmt.Fprintf(t.w(), "\tmov%s %s, %s\n", ts, src, dst)
 		imm := t.immValue(ins.Arg[1], f)
-		fmt.Fprintf(t.w(), "\t%s%s $%d, %s\n", op, t.suffix(ins.Cls), imm, dst)
+		fmt.Fprintf(t.w(), "\t%s%s $%d, %s\n", op, ts, imm, dst)
 		return
 	}
+	// The count must be saved in CL before copying the value: the allocator
+	// may place the count and the result in the same register.
 	shift := t.intOperand(ins.Arg[1], ir.Kw, f, t.operandScratch(ir.Kw, false))
 	if shift != "%ecx" {
 		fmt.Fprintf(t.w(), "\tmovl %s, %%ecx\n", shift)
 	}
-	fmt.Fprintf(t.w(), "\t%s%s %%cl, %s\n", op, t.suffix(ins.Cls), dst)
+	src := t.intOperand(ins.Arg[0], ins.Cls, f, t.operandScratch(ins.Cls, false))
+	fmt.Fprintf(t.w(), "\tmov%s %s, %s\n", ts, src, dst)
+	fmt.Fprintf(t.w(), "\t%s%s %%cl, %s\n", op, ts, dst)
 }
 
 func (t *AMD64Target) intCmpFlags(ins ir.Instruction, f *ir.Function) (string, bool) {
@@ -517,7 +558,9 @@ func (t *AMD64Target) emitExt(ins ir.Instruction, f *ir.Function) {
 			fmt.Fprintf(t.w(), "\tmovl %s, %s\n", src, dst)
 		}
 	case ir.Oextuw:
-		fmt.Fprintf(t.w(), "\tmovl %s, %s\n", src, dst)
+		// A 32-bit move into a 32-bit register zero-extends the upper half,
+		// so use the destination's word spelling even for a long result.
+		fmt.Fprintf(t.w(), "\tmovl %s, %s\n", src, t.Reg32Name(ins.To, ir.Kw, f))
 	}
 }
 

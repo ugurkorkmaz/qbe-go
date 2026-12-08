@@ -153,6 +153,14 @@ func needsFrame(f *ir.Function) bool {
 			case ir.Ocall, ir.Oalloc4, ir.Oalloc8, ir.Oalloc16:
 				return true
 			}
+			for _, arg := range ins.Arg {
+				if arg.Kind == ir.RArg {
+					return true
+				}
+			}
+		}
+		if b.Jmp.Arg.Kind == ir.RArg {
+			return true
 		}
 	}
 	return false

@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/ugurkorkmaz/qbe-go/analysis"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/util"
 )
@@ -17,6 +18,9 @@ import (
 func DCE(f *ir.Function) {
 	changed := true
 	for changed {
+		// Earlier passes can add or remove definitions, so refresh block
+		// live-out sets before deciding whether a definition is dead.
+		analysis.Liveness(f)
 		changed = false
 		for _, b := range f.Blocks {
 			// Start with LiveOut set (from Liveness analysis)

@@ -40,8 +40,12 @@ func (t *AMD64Target) intOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch
 func (t *AMD64Target) intRegOperand(r ir.Ref, cls ir.Class, f *ir.Function, scratch string) string {
 	src := t.intOperand(r, cls, f, scratch)
 	if strings.HasPrefix(src, "$") {
-		fmt.Fprintf(t.w(), "\tmov%s %s, %s\n", t.suffix(cls), src, scratch)
-		return scratch
+		dst := scratch
+		if cls == ir.Kw || cls == ir.Kb || cls == ir.Kh {
+			dst = reg32(scratch)
+		}
+		fmt.Fprintf(t.w(), "\tmov%s %s, %s\n", t.suffix(cls), src, dst)
+		return dst
 	}
 	return src
 }

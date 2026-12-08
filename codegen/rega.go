@@ -29,7 +29,14 @@ func NewRegAllocator(f *ir.Function, t arch.Target) *RegAllocator {
 // the target's register budget. A failure here is a compiler invariant
 // violation, so it panics instead of emitting partially allocated code.
 func (ra *RegAllocator) Allocate() {
-	if !ra.allocateGraph() {
+	if ok, _ := ra.TryAllocate(); !ok {
 		panic(fmt.Sprintf("codegen: %s: register allocation failed", ra.F.Name))
 	}
+}
+
+// TryAllocate attempts register allocation without mutating the IR on failure.
+// When coloring fails, the returned temps identify one group that should be
+// forced to spill before retrying.
+func (ra *RegAllocator) TryAllocate() (bool, []uint32) {
+	return ra.allocateGraph()
 }
