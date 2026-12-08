@@ -14,8 +14,8 @@ import (
 // and colors the resulting groups. Physical ABI registers are modeled as
 // precolored live ranges rather than as block-local hints.
 type RegAllocator struct {
-	F      *ir.Function
-	Target arch.Target
+	F      *ir.Function // function to allocate
+	Target arch.Target  // register configuration and ABI
 }
 
 // NewRegAllocator creates an allocator for one function and target.

@@ -39,8 +39,8 @@ func (t *ARM64Target) isfloatv(ty *ir.Type, cls *ir.Class, f *ir.Function) bool 
 //	Kw             -> one GPR, class Kw
 //	{s,s,s}        -> HFA, three FPRs, class Ks
 //	{w,d}          -> 16-byte non-HFA, two GPRs
-//	{b 17}         -> Cptr, one GPR holding an address
-//	stack argument -> Cstk, with stkOff set
+//	{b 17}         -> cptr, one GPR holding an address
+//	stack argument -> cstk, with stkOff set
 //
 // reg[] holds assigned register IDs, cls[] holds their value classes, and
 // size/align describe the stack or frame blob.
@@ -61,8 +61,8 @@ type arm64Class struct {
 }
 
 const (
-	Cstk = 1 // pass on the stack
-	Cptr = 2 // replaced by a pointer
+	cstk = 1 // pass on the stack
+	cptr = 2 // replaced by a pointer
 )
 
 func alignUp(v uint64, a uint) uint64 {
@@ -90,7 +90,7 @@ func alignUpInt(v, a int) int {
 //
 //	{d,d,d}  -> HFA, 3 FPRs
 //	{w,d}    -> 2 GPRs
-//	{b 17}   -> one pointer/GPR in Cptr mode
+//	{b 17}   -> one pointer/GPR in cptr mode
 func (t *ARM64Target) classifyAggregate(ty *ir.Type, f *ir.Function) arm64Class {
 	c := arm64Class{ty: ty, align: 8}
 	if ty.Align > 8 {
@@ -121,7 +121,7 @@ func (t *ARM64Target) classifyAggregate(ty *ir.Type, f *ir.Function) arm64Class 
 	}
 
 	if ty.IsDark || sz > 16 || sz == 0 {
-		c.class = Cptr
+		c.class = cptr
 		c.size = 8
 		c.ngp = 1
 		c.nreg = 1
@@ -143,7 +143,7 @@ func (t *ARM64Target) classifyAggregate(ty *ir.Type, f *ir.Function) arm64Class 
 // register x8 and return no value registers.
 func (t *ARM64Target) classifyReturn(ty *ir.Type, f *ir.Function) arm64Class {
 	c := t.classifyAggregate(ty, f)
-	if c.class&Cptr != 0 {
+	if c.class&cptr != 0 {
 		c.ngp = 0
 		c.nreg = 0
 		return c
@@ -187,7 +187,7 @@ func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f 
 				c.nfp = 1
 				fp = fp[1:]
 			} else {
-				c.class |= Cstk
+				c.class |= cstk
 				c.stkOff = alignUpInt(stk, int(c.align))
 				stk = c.stkOff + int(c.size)
 			}
@@ -197,7 +197,7 @@ func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f 
 				c.ngp = 1
 				gp = gp[1:]
 			} else {
-				c.class |= Cstk
+				c.class |= cstk
 				c.stkOff = alignUpInt(stk, int(c.align))
 				stk = c.stkOff + int(c.size)
 			}
@@ -207,7 +207,7 @@ func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f 
 
 	ty := &f.Types[ins.Arg[0].Val]
 	c = t.classifyAggregate(ty, f)
-	if c.class&Cptr != 0 {
+	if c.class&cptr != 0 {
 		c.size = 8
 		if len(gp) > 0 {
 			c.reg[0] = gp[0]
@@ -215,7 +215,7 @@ func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f 
 			c.nreg = 1
 			gp = gp[1:]
 		} else {
-			c.class |= Cstk
+			c.class |= cstk
 			c.stkOff = alignUpInt(stk, 8)
 			stk = c.stkOff + 8
 		}
@@ -229,7 +229,7 @@ func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f 
 			}
 			fp = fp[c.nfp:]
 		} else {
-			c.class |= Cstk
+			c.class |= cstk
 			c.stkOff = alignUpInt(stk, int(c.align))
 			stk = c.stkOff + int(c.size)
 			fp = nil
@@ -243,7 +243,7 @@ func (t *ARM64Target) classifyIns(ins *ir.Instruction, gp, fp []int, stk int, f 
 		}
 		gp = gp[c.ngp:]
 	} else {
-		c.class |= Cstk
+		c.class |= cstk
 		c.stkOff = alignUpInt(stk, int(c.align))
 		stk = c.stkOff + int(c.size)
 		gp = nil

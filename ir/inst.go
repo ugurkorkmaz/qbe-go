@@ -15,11 +15,11 @@ type Opcode uint16
 //
 // becomes Instruction{Op: Oadd, Cls: Kw, To: %c, Arg: {%a, %b, undef}}.
 type Instruction struct {
-	Op    Opcode
-	Cls   Class
-	To    Ref
-	Arg   [3]Ref
-	Debug DebugLoc
+	Op    Opcode   // operation
+	Cls   Class    // operand/result class
+	To    Ref      // destination, or Undef for a void operation
+	Arg   [3]Ref   // operands; unused slots are Undef
+	Debug DebugLoc // source location, or zero when unknown
 
 	// FuseCmp is set before register allocation when this comparison has
 	// exactly one use: the block's conditional branch. The emitter may then
@@ -44,24 +44,24 @@ type Instruction struct {
 //   - if control came from block @a, use %p;
 //   - if it came from block @b, use %q.
 type Phi struct {
-	To   Ref
-	Cls  Class
-	Args []Ref
-	Blks []*Block
+	To   Ref      // destination temporary
+	Cls  Class    // value class
+	Args []Ref    // one argument per predecessor edge
+	Blks []*Block // predecessor block for each argument
 }
 
 // DebugLoc is a source location carried by QBE dbgfile/dbgloc directives.
 type DebugLoc struct {
-	File   uint32
-	Line   uint32
-	Column uint32
+	File   uint32 // 1-based index into Function.DebugFiles, or zero
+	Line   uint32 // source line, or zero
+	Column uint32 // source column, or zero
 }
 
 // Jump is the terminator of a block.
 type Jump struct {
-	Type  JumpType
-	Arg   Ref // condition for Jjnz, return value for ret, or Undef
-	Debug DebugLoc
+	Type  JumpType // terminator kind
+	Arg   Ref      // condition for Jjnz, return value for ret, or Undef
+	Debug DebugLoc // source location of the terminator
 }
 
 // JumpType identifies a block terminator.

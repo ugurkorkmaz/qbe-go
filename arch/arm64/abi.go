@@ -38,7 +38,7 @@ func (t *ARM64Target) selret(b *ir.Block, f *ir.Function) {
 		ty := &f.Types[f.RetTy]
 		cr := t.classifyReturn(ty, f)
 		ptr := b.Jmp.Arg
-		if cr.class&Cptr != 0 {
+		if cr.class&cptr != 0 {
 			rp := f.NewTmp("retptr", ir.Kl)
 			b.Ins = append(b.Ins, ir.Instruction{
 				Op: ir.Oload, Cls: ir.Kl, To: rp,
@@ -122,6 +122,8 @@ func (t *ARM64Target) markFusion(f *ir.Function) {
 // It must run after spilling but before register allocation. At this point
 // high-level Opar/Oarg values still have temporary IDs, which is exactly what
 // the classifier needs to assign registers in source order.
+// ABI0 lowers parameters, calls, returns, aggregates, variadics, env, and
+// TLS to the selected ARM64 calling convention.
 func (t *ARM64Target) ABI0(f *ir.Function) {
 	t.markFusion(f)
 	t.setupRetPtr(f)
@@ -188,7 +190,7 @@ func (t *ARM64Target) setupRetPtr(f *ir.Function) {
 		return
 	}
 	cr := t.classifyReturn(&f.Types[f.RetTy], f)
-	if cr.class&Cptr == 0 {
+	if cr.class&cptr == 0 {
 		return
 	}
 	dist := t.allocFrame(f, 8, 8)
@@ -236,7 +238,7 @@ func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) (ngp, nfp int) {
 		gp, fp, stkOff = ngp, nfp, nstk
 
 		if ins.Op == ir.Opar {
-			if c.class&Cstk != 0 {
+			if c.class&cstk != 0 {
 				newIns = append(newIns, ir.Instruction{
 					Op: ir.Oload, Cls: ins.Cls, To: ins.To,
 					Arg: [3]ir.Ref{{Kind: ir.RArg, Val: uint32(c.stkOff)}, ir.Undef, ir.Undef},
@@ -250,8 +252,8 @@ func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) (ngp, nfp int) {
 			continue
 		}
 
-		if c.class&Cptr != 0 {
-			if c.class&Cstk != 0 {
+		if c.class&cptr != 0 {
+			if c.class&cstk != 0 {
 				newIns = append(newIns, ir.Instruction{
 					Op: ir.Oload, Cls: ir.Kl, To: ins.To,
 					Arg: [3]ir.Ref{{Kind: ir.RArg, Val: uint32(c.stkOff)}, ir.Undef, ir.Undef},
@@ -266,7 +268,7 @@ func (t *ARM64Target) selpar(f *ir.Function, b *ir.Block) (ngp, nfp int) {
 		}
 
 		var addr ir.Ref
-		if c.class&Cstk != 0 {
+		if c.class&cstk != 0 {
 			addr = ir.Ref{Kind: ir.RArg, Val: uint32(c.stkOff)}
 		} else {
 			dist := t.allocFrame(f, int(c.size), int(c.align))
@@ -344,7 +346,7 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 			continue
 		}
 		if variadic && t.Apple {
-			c := arm64Class{class: Cstk, size: 8, align: 8, cls: [4]ir.Class{args[i].Cls}}
+			c := arm64Class{class: cstk, size: 8, align: 8, cls: [4]ir.Class{args[i].Cls}}
 			c.stkOff = alignUpInt(stk, 8)
 			stk = c.stkOff + 8
 			cargs[i] = c
@@ -374,7 +376,7 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 		}
 		c := &cargs[i]
 		if args[i].Op == ir.Oarg {
-			if c.class&Cstk != 0 {
+			if c.class&cstk != 0 {
 				addr := f.NewTmp("abis", ir.Kl)
 				*ni = append(*ni, ir.Instruction{
 					Op: ir.Oadd, Cls: ir.Kl, To: addr,
@@ -394,8 +396,8 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 		}
 
 		value := args[i].Arg[1]
-		if c.class&Cptr != 0 {
-			if c.class&Cstk != 0 {
+		if c.class&cptr != 0 {
+			if c.class&cstk != 0 {
 				addr := f.NewTmp("abis", ir.Kl)
 				*ni = append(*ni, ir.Instruction{
 					Op: ir.Oadd, Cls: ir.Kl, To: addr,
@@ -414,7 +416,7 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 			continue
 		}
 
-		if c.class&Cstk != 0 {
+		if c.class&cstk != 0 {
 			addr := f.NewTmp("abis", ir.Kl)
 			*ni = append(*ni, ir.Instruction{
 				Op: ir.Oadd, Cls: ir.Kl, To: addr,
@@ -451,11 +453,11 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 		ty := &f.Types[aggTy]
 		cr := t.classifyReturn(ty, f)
 		size := cr.size
-		if cr.class&Cptr != 0 {
+		if cr.class&cptr != 0 {
 			size = ty.Size
 		}
 		dist := t.allocFrame(f, int(size), int(cr.align))
-		if cr.class&Cptr != 0 {
+		if cr.class&cptr != 0 {
 			*ni = append(*ni, ir.Instruction{
 				Op: ir.Ocopy, Cls: ir.Kl, To: ir.PhysicalReg(X8),
 				Arg: [3]ir.Ref{{Kind: ir.RFrame, Val: uint32(dist)}, ir.Undef, ir.Undef},
@@ -471,7 +473,7 @@ func (t *ARM64Target) selcall(f *ir.Function, ni *[]ir.Instruction, args []ir.In
 				Arg: [3]ir.Ref{ir.PhysicalReg(SP), ir.NewInt(int32(stk)), ir.Undef},
 			})
 		}
-		if cr.class&Cptr == 0 {
+		if cr.class&cptr == 0 {
 			for n := uint8(0); n < cr.nreg; n++ {
 				off := chunkOffset(&cr, n)
 				*ni = append(*ni, ir.Instruction{

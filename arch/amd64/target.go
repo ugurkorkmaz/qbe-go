@@ -28,12 +28,13 @@ type fpConst struct {
 	cls   ir.Class
 }
 
-// AMD64Target is the concrete AMD64 backend state.
+// AMD64Target is the concrete Linux/System V AMD64 backend state. The zero
+// value emits to stdout with debug directives disabled.
 type AMD64Target struct {
-	Out            io.Writer
-	CurrentGlobals []string
-	Debug          bool
-	SourceFile     string
+	Out            io.Writer // assembly sink; stdout when nil
+	currentGlobals []string  // globals list used to resolve RSym references
+	Debug          bool      // emit .file/.loc source line directives
+	SourceFile     string    // source path used by debug line directives
 	err            error
 	labelSeq       int
 	fileEmitted    bool
@@ -55,6 +56,7 @@ type AMD64Target struct {
 	varargSave  int
 }
 
+// Name returns the CLI target name.
 func (t *AMD64Target) Name() string { return "amd64" }
 
 func (t *AMD64Target) w() io.Writer {

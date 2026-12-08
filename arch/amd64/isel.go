@@ -127,6 +127,8 @@ func (t *AMD64Target) reg(r ir.Ref, cls ir.Class, f *ir.Function) string {
 	return t.formatRef(r, cls, f)
 }
 
+// Reg32Name formats a reference as a 32/64-bit register or memory operand
+// for the current instruction class.
 func (t *AMD64Target) Reg32Name(r ir.Ref, cls ir.Class, f *ir.Function) string {
 	if r.Kind == ir.RReg {
 		if r.Val >= XMM0 {
@@ -159,8 +161,8 @@ func (t *AMD64Target) formatRef(r ir.Ref, cls ir.Class, f *ir.Function) string {
 		return fmt.Sprintf("%d", int32(r.Val))
 	case ir.RSym:
 		idx := int(r.Val)
-		if idx < len(t.CurrentGlobals) {
-			return t.CurrentGlobals[idx]
+		if idx < len(t.currentGlobals) {
+			return t.currentGlobals[idx]
 		}
 		return fmt.Sprintf("sym_%d", idx)
 	case ir.RFrame:

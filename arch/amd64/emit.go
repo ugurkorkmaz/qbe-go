@@ -8,9 +8,11 @@ import (
 )
 
 // Emit writes one function as ELF/System V AMD64 assembly.
+// Emit writes one function as ELF/System V assembly. globals maps RSym
+// indexes to symbol names.
 func (t *AMD64Target) Emit(f *ir.Function, globals []string) error {
 	t.err = nil
-	t.CurrentGlobals = globals
+	t.currentGlobals = globals
 	t.fpConsts = make(map[fpConstKey]string)
 	t.fpOrder = t.fpOrder[:0]
 	t.fpSeq = 0
@@ -307,6 +309,7 @@ func (t *AMD64Target) emitData(d *ir.Data) {
 	}
 }
 
+// EmitData writes one global data object as ELF assembly.
 func (t *AMD64Target) EmitData(d *ir.Data) {
 	t.markSymbol(d.Label, d.Exported || d.Common)
 	t.emitData(d)

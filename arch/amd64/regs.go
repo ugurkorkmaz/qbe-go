@@ -60,6 +60,8 @@ var sysvGPR = []int{RDI, RSI, RDX, RCX, R8, R9}
 
 var sysvFPR = []int{XMM0, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7}
 
+// Registers returns the System V register configuration used by the generic
+// allocator and spiller.
 func (t *AMD64Target) Registers() arch.RegConfig {
 	return arch.RegConfig{
 		GPRMask: 1<<16 - 1,
@@ -87,6 +89,7 @@ func (t *AMD64Target) Registers() arch.RegConfig {
 	}
 }
 
+// RegName converts a numeric register ID to an assembly name.
 func (t *AMD64Target) RegName(r int) string {
 	if r >= 0 && r < 16 {
 		return gprNames[r]
@@ -97,6 +100,7 @@ func (t *AMD64Target) RegName(r int) string {
 	return fmt.Sprintf("reg%d", r)
 }
 
+// Reg32 formats a GPR ID using its 32-bit register name.
 func (t *AMD64Target) Reg32(r int) string {
 	if r >= 0 && r < 16 {
 		return gpr32Names[r]
@@ -104,6 +108,7 @@ func (t *AMD64Target) Reg32(r int) string {
 	return t.RegName(r)
 }
 
+// Reg8 formats a GPR ID using its 8-bit register name.
 func (t *AMD64Target) Reg8(r int) string {
 	if r >= 0 && r < 16 {
 		return gpr8Names[r]
@@ -111,6 +116,7 @@ func (t *AMD64Target) Reg8(r int) string {
 	return "al"
 }
 
+// Reg16 formats a GPR ID using its 16-bit register name.
 func (t *AMD64Target) Reg16(r int) string {
 	if r >= 0 && r < 16 {
 		return gpr16Names[r]

@@ -13,18 +13,18 @@ func (t *ARM64Target) emitIns(ins ir.Instruction, f *ir.Function) {
 	// Delaying a comparison is only safe when ABI0 marked it as a
 	// single-use comparison immediately preceding the branch.
 	if isComparison(ins.Op) {
-		t.flushPendingCmp(f)
+		t.flushpendingCmp(f)
 		if ins.FuseCmp {
-			t.PendingCmp = &ins
+			t.pendingCmp = &ins
 			return
 		}
 		t.emitInsDirect(ins, f)
 		return
 	}
 
-	if t.PendingCmp != nil {
-		if ins.Arg[0] == t.PendingCmp.To || ins.Arg[1] == t.PendingCmp.To || ins.Arg[2] == t.PendingCmp.To {
-			t.flushPendingCmp(f)
+	if t.pendingCmp != nil {
+		if ins.Arg[0] == t.pendingCmp.To || ins.Arg[1] == t.pendingCmp.To || ins.Arg[2] == t.pendingCmp.To {
+			t.flushpendingCmp(f)
 		}
 	}
 
@@ -112,7 +112,7 @@ func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 	case ir.Otlsaddr:
 		t.emitTlsAddr(ins, f)
 	case ir.Ocall:
-		t.flushPendingCmp(f)
+		t.flushpendingCmp(f)
 		if ins.Arg[0].Kind == ir.RReg {
 			fmt.Fprintf(t.w(), "\tblr %s\n", t.formatRef(ins.Arg[0], ir.Kl, f))
 		} else {

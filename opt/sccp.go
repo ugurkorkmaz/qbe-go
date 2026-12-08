@@ -23,8 +23,8 @@ const (
 
 // LatticeState is the abstract value of one SSA temporary.
 type LatticeState struct {
-	Kind LatticeKind
-	Con  ir.Constant
+	Kind LatticeKind // lattice position: top, constant, or bottom
+	Con  ir.Constant // constant payload when Kind is LatCon
 }
 
 // mergeLat combines two states at a control-flow join. Equal constants stay

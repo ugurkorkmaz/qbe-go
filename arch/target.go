@@ -6,24 +6,20 @@ import "github.com/ugurkorkmaz/qbe-go/ir"
 // by the generic register allocator and spiller. Register IDs must fit in a
 // uint64 bitmask.
 type RegConfig struct {
-	// GPRMask and FPRMask select the two register files.
-	GPRMask uint64
-	FPRMask uint64
-	// CallerSaved and CallArgs model call clobbers and implicit argument
-	// registers. CalleeSaved is used to restrict values live across calls.
-	CallerSaved uint64
-	CallArgs    uint64
-	CalleeSaved uint64
-	// GPRAllocOrder and FPRAllocOrder are preference orders for coloring.
-	GPRAllocOrder []int
-	FPRAllocOrder []int
-	// GPRSpillLimit and FPRSpillLimit are per-block pressure limits used by
-	// the spiller. CallLive* cap values kept in callee-saved registers
-	// across calls on small functions.
-	GPRSpillLimit int
-	FPRSpillLimit int
-	CallLiveGPR   int
-	CallLiveFPR   int
+	GPRMask uint64 // bitmask of allocatable general-purpose registers
+	FPRMask uint64 // bitmask of allocatable floating-point registers
+
+	CallerSaved uint64 // registers clobbered by calls
+	CallArgs    uint64 // implicit argument registers at a call site
+	CalleeSaved uint64 // registers preserved across calls
+
+	GPRAllocOrder []int // GPR coloring preference, best first
+	FPRAllocOrder []int // FPR coloring preference, best first
+
+	GPRSpillLimit int // per-block GPR pressure limit before spilling
+	FPRSpillLimit int // per-block FPR pressure limit before spilling
+	CallLiveGPR   int // GPR values kept in callee-saved registers across calls
+	CallLiveFPR   int // FPR values kept in callee-saved registers across calls
 }
 
 // SymbolDefiner is implemented by targets that need every symbol definition
