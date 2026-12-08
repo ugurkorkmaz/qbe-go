@@ -76,11 +76,15 @@ func Liveness(f *ir.Function) {
 // resetSet reuses an existing bitset's storage when it already has the right
 // size, clearing it for a fresh liveness pass.
 func resetSet(b util.BitSet, size uint32) util.BitSet {
-	if b.Size == size {
-		b.Reset()
-		return b
+	nwords := int((size + 63) / 64)
+	if cap(b.Words) < nwords {
+		b.Words = make([]uint64, nwords)
+	} else {
+		b.Words = b.Words[:nwords]
 	}
-	return util.NewBitSet(size)
+	clear(b.Words)
+	b.Size = size
+	return b
 }
 
 // liveOn adds the values live on the specific edge b -> s. A phi's

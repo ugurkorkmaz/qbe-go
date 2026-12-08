@@ -90,3 +90,23 @@ func BenchmarkCompileGVNLoop(b *testing.B) {
 		compileSource(b, gvnLoopSource)
 	}
 }
+
+func BenchmarkCompileBF99(b *testing.B) {
+	source := readTest(b, "_bf99.ssa")
+	b.SetBytes(int64(len(source)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		compileSource(b, source)
+	}
+}
+
+func BenchmarkCompileBFMandel(b *testing.B) {
+	source := readTest(b, "_bfmandel.ssa")
+	b.SetBytes(int64(len(source)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		compileSource(b, source)
+	}
+}

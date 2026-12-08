@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Reduced legacy BF compile work from roughly 2x C QBE to about 1.5–1.8x by
+  avoiding O(blocks*temps) SSA rename snapshots, reusing liveness/spill
+  bitsets, allocating interference rows in one backing matrix, and scanning
+  only uncolored groups during register coloring.
+- `qbe-go -o /dev/null` is accepted again; output is discarded instead of
+  failing during atomic-file setup.
+
 ## [v0.13.0] - 2026-12-08
 
 This release closes the remaining QBE 1.3 `common` data and debug metadata gaps.

@@ -26,7 +26,7 @@ allocator and is validated by the same compile/assemble/runtime suite.
 > (**61 compile/assemble tests** and **58 opt-in runtime tests** on x86_64),
 > including PIE executables and startup-loaded shared libraries. Its 59-test
 > corpus text total is 13,015 B versus 13,248 B for C QBE 1.3, runtime is at
-> parity, and legacy BF compile work is down to roughly 2x C QBE. The full
+> parity, and legacy BF compile work is down to roughly 1.5–1.8x C QBE. The full
 > 39-test Hare suite passes on both ARM64 and AMD64.
 
 ---
@@ -1068,11 +1068,12 @@ The backend currently favors compact, predictable code:
 - **Branch cleanup.** Fallthrough branches are elided and fused conditional
   branches use inverted conditions where appropriate.
 
-Compile time remains lightweight: `BenchmarkCompileMandel` is approximately
-100 µs/op on the M1 development machine, including verification and
-optimization. The verifier combines structural and SSA checks, analyses reuse
-their storage across rebuilds, and register allocation only builds a graph for
-temporaries that actually occur in the IR.
+Compile time remains lightweight on normal SSA input: `BenchmarkCompileMandel`
+is approximately 0.5 ms/op on the M1 development machine, including verification
+and optimization. `BenchmarkCompileBFMandel` is about 52 ms/op, now close to
+C QBE's ~38 ms rather than the earlier 2x gap. The verifier combines structural
+and SSA checks, analyses reuse their storage across rebuilds, and register
+allocation only builds a graph for temporaries that actually occur in the IR.
 
 ---
 

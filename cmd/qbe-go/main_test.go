@@ -117,3 +117,14 @@ func TestAMD64SysVAlias(t *testing.T) {
 		t.Fatalf("alias target name = %q, want amd64", target.Name())
 	}
 }
+
+func TestRunDevNull(t *testing.T) {
+	target := defaultTarget()
+	if target == "" {
+		t.Skip("no default target on this host")
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-t", target, "-o", os.DevNull, "-"}, strings.NewReader(addSSA), &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+}
