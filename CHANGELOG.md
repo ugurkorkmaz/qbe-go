@@ -51,6 +51,8 @@ CFG/SSA and emitter bugs found by the expanded Linux and runtime test surface.
   SSA construction instead of being treated as one value.
 - The object-size comparison script now reports ELF `.text` sizes on Linux as
   well as Mach-O `__TEXT,__text` sizes on macOS.
+- CI runs on pull requests only; `main` requires a PR and the five CI checks
+  before merge.
 
 ### Fixed
 
