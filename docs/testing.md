@@ -223,7 +223,7 @@ release. Release builds inject the tag into `qbe-go -version` with linker flags.
 Archives include the binary, README, CHANGELOG, LICENSE, and the `docs/`
 directory.
 
-The current release is **v0.14.0**.
+The current release is **v0.14.1**.
 
 ## Development workflow
 

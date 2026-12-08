@@ -122,8 +122,8 @@ The `sum`, `mandel`, `spill1`, and `load2` compile-work ratios hover around
 | `BenchmarkCompileMandel` | 107.9 µs/op | 107.8 KB/op | 1,085 |
 | `BenchmarkCompileSpill1` | 106.5 µs/op | 110.0 KB/op | 1,135 |
 | `BenchmarkCompileGVNLoop` | 24.4 µs/op | 36.1 KB/op | 299 |
-| `BenchmarkCompileBF99` | 11.1 ms/op | 6.35 MB/op | 39,677 |
-| `BenchmarkCompileBFMandel` | 53.1 ms/op | 26.0 MB/op | 169,392 |
+| `BenchmarkCompileBF99` | 10.5 ms/op | 6.36 MB/op | 39,680 |
+| `BenchmarkCompileBFMandel` | 51.3 ms/op | 26.0 MB/op | 169,392 |
 
 The benchmark pipeline matches the CLI exactly:
 
