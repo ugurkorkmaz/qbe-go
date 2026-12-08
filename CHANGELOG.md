@@ -2,16 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.14.0] - 2026-12-09
+
+This minor release adds a CI performance gate and the project policies needed
+before v1.0. Compiler code generation is unchanged.
 
 ### Added
 
 - `qbe-dev bench budget` measures corpus `.text` size and compile work against
   C QBE, with configurable ceilings. CI runs the full budget on macOS ARM64 and
-  a deterministic AMD64 size budget on Linux.
+  a deterministic AMD64 size budget on Linux. Compile work uses interleaved
+  child-process CPU time to reduce shared-runner noise.
 - `CONTRIBUTING.md`, `SECURITY.md`, GitHub issue/PR templates, and
   `docs/stability.md` documenting the public API, semver policy, target support,
   and v1.0 criteria.
+- Private vulnerability reporting is enabled for the repository.
 
 ## [v0.13.1] - 2026-12-09
 

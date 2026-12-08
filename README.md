@@ -23,7 +23,7 @@ no hidden code generator.
 Use it as a standalone compiler, embed it as a library, or read it end-to-end to
 see how a real backend fits together.
 
-> **Status: v0.13.1, pre-1.0.** macOS ARM64 is the primary target; Linux ARM64
+> **Status: v0.14.0, pre-1.0.** macOS ARM64 is the primary target; Linux ARM64
 > and Linux AMD64 are supported and CI-tested. QBE-Go passes the 59-test
 > upstream-derived corpus on ARM64, 61 tests on AMD64, cproc's C integration
 > suite, and all 39 tests in Hare's own test suite. Runtime performance is at
@@ -169,7 +169,7 @@ go test ./bench -bench . -benchmem
 
 | | |
 |---|---|
-| **Latest release** | v0.13.1 |
+| **Latest release** | v0.14.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64` (`arm64_apple`) |
 | **Other targets** | `linux/arm64` (`arm64`), `linux/amd64` (`amd64`) |
