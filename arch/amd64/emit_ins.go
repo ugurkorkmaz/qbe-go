@@ -472,6 +472,18 @@ func (t *AMD64Target) emitExt(ins ir.Instruction, f *ir.Function) {
 		srcCls = ir.Kh
 	}
 	src := t.formatRef(ins.Arg[0], srcCls, f)
+	if ins.Arg[0].Kind == ir.RInt || ins.Arg[0].Kind == ir.RCon {
+		imm := t.intOperand(ins.Arg[0], ir.Kw, f, t.operandScratch(ir.Kw, false))
+		fmt.Fprintf(t.w(), "\tmovl %s, %%r11d\n", imm)
+		switch srcCls {
+		case ir.Kb:
+			src = "%r11b"
+		case ir.Kh:
+			src = "%r11w"
+		default:
+			src = "%r11d"
+		}
+	}
 	wide := ins.Cls == ir.Kl
 	switch ins.Op {
 	case ir.Oextsb:

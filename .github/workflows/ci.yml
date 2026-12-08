@@ -54,6 +54,21 @@ jobs:
         run: test "$(go env GOARCH)" = "arm64"
       - name: Verify C toolchain
         run: cc --version
+      - name: Build cproc
+        env:
+          CPROC_SHA: d1c53ddf56571573a7025324c8dd5c6d547a4d1f
+        run: |
+          curl -fsSL "https://github.com/michaelforney/cproc/archive/$CPROC_SHA.tar.gz" -o "$RUNNER_TEMP/cproc.tar.gz"
+          mkdir -p "$RUNNER_TEMP/cproc"
+          tar -xzf "$RUNNER_TEMP/cproc.tar.gz" -C "$RUNNER_TEMP/cproc" --strip-components=1
+          cd "$RUNNER_TEMP/cproc"
+          ./configure --with-qbe=qbe
+          make -j2
+      - name: cproc integration
+        env:
+          CPROC: ${{ runner.temp }}/cproc/cproc
+          CPROC_SOURCE: ${{ runner.temp }}/cproc
+        run: go test -count=1 ./test/cproc -v
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Vet
@@ -113,6 +128,21 @@ jobs:
           cache-dependency-path: go.mod
       - name: Verify C toolchain
         run: cc --version
+      - name: Build cproc
+        env:
+          CPROC_SHA: d1c53ddf56571573a7025324c8dd5c6d547a4d1f
+        run: |
+          curl -fsSL "https://github.com/michaelforney/cproc/archive/$CPROC_SHA.tar.gz" -o "$RUNNER_TEMP/cproc.tar.gz"
+          mkdir -p "$RUNNER_TEMP/cproc"
+          tar -xzf "$RUNNER_TEMP/cproc.tar.gz" -C "$RUNNER_TEMP/cproc" --strip-components=1
+          cd "$RUNNER_TEMP/cproc"
+          ./configure --with-qbe=qbe
+          make -j2
+      - name: cproc integration
+        env:
+          CPROC: ${{ runner.temp }}/cproc/cproc
+          CPROC_SOURCE: ${{ runner.temp }}/cproc
+        run: go test -count=1 ./test/cproc -v
       - name: Vet
         run: go vet ./...
       - name: Tests

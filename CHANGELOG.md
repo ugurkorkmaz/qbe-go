@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `test/cproc`: opt-in integration suite that compiles C with cproc, runs the
+  generated QBE IR through QBE-Go, and executes the result. CI builds a pinned
+  cproc revision on Linux AMD64 and ARM64 and runs the suite there.
+- `qbe-go` accepts the C QBE target spelling `amd64_sysv` as an alias for
+  `amd64`, allowing cproc and other QBE-compatible drivers to use it directly.
+
+### Fixed
+
+- The parser accepts cproc/QBE constructs used by real frontends: `extern`
+  symbol qualifiers, quoted symbols, multiple values per data item, float data
+  literals, symbol-plus-offset data initializers, sized dark types, `hlt`, and
+  `thread export data` ordering.
+- AMD64 and ARM64 cast/extension instructions materialize constant operands
+  into registers instead of emitting invalid immediates.
+- CFG simplification retargets predecessors correctly when removing a chain of
+  empty blocks.
+- Data strings are emitted with unambiguous octal escapes, preserving frontend
+  byte sequences such as `\012` and `\000`.
+
 ## [v0.10.0] - 2026-12-08
 
 This release promotes macOS ARM64, Linux ARM64, and Linux/System V AMD64 to

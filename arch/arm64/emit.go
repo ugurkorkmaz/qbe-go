@@ -3,6 +3,7 @@ package arm64
 import (
 	"fmt"
 
+	"github.com/ugurkorkmaz/qbe-go/internal/asmfmt"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
@@ -190,6 +191,8 @@ func (t *ARM64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block) {
 		} else {
 			t.emitEpilogue(f)
 		}
+	case ir.Jhlt:
+		fmt.Fprintf(t.w(), "\tbrk #1000\n")
 	case ir.Jjnz:
 		if b.Jmp.Arg.Kind == ir.RCon || b.Jmp.Arg.Kind == ir.RInt {
 			val := uint64(b.Jmp.Arg.Val)
@@ -534,6 +537,15 @@ func (t *ARM64Target) EmitData(d *ir.Data) {
 	t.emitELFData(d)
 }
 
+// dataLabel formats a symbol reference with an optional byte offset.
+func dataLabel(pfx string, item ir.DataItem) string {
+	label := pfx + item.Label
+	if item.Value != 0 {
+		label += fmt.Sprintf("%+d", item.Value)
+	}
+	return label
+}
+
 // emitDataItems writes the individual bytes/words/strings of a data object.
 // For "b" string items, .ascii is used: QBE strings are raw bytes, and an
 // explicit "b 0" is used when a terminator is wanted.
@@ -542,41 +554,41 @@ func (t *ARM64Target) emitDataItems(items []ir.DataItem, pfx string) {
 		switch item.Type {
 		case "b":
 			if item.Label != "" {
-				fmt.Fprintf(t.w(), "\t.byte %s%s\n", pfx, item.Label)
-			} else if item.String != "" {
+				fmt.Fprintf(t.w(), "\t.byte %s\n", dataLabel(pfx, item))
+			} else if item.IsString || item.String != "" {
 				// QBE string data items are raw bytes; explicit zero
 				// bytes are used to terminate strings.
-				fmt.Fprintf(t.w(), "\t.ascii %q\n", item.String)
+				fmt.Fprintf(t.w(), "\t.ascii %s\n", asmfmt.QuoteString(item.String))
 			} else {
 				fmt.Fprintf(t.w(), "\t.byte %d\n", item.Value)
 			}
 		case "h":
 			if item.Label != "" {
-				fmt.Fprintf(t.w(), "\t.hword %s%s\n", pfx, item.Label)
+				fmt.Fprintf(t.w(), "\t.hword %s\n", dataLabel(pfx, item))
 			} else {
 				fmt.Fprintf(t.w(), "\t.hword %d\n", item.Value)
 			}
 		case "w":
 			if item.Label != "" {
-				fmt.Fprintf(t.w(), "\t.word %s%s\n", pfx, item.Label)
+				fmt.Fprintf(t.w(), "\t.word %s\n", dataLabel(pfx, item))
 			} else {
 				fmt.Fprintf(t.w(), "\t.word %d\n", item.Value)
 			}
 		case "l":
 			if item.Label != "" {
-				fmt.Fprintf(t.w(), "\t.quad %s%s\n", pfx, item.Label)
+				fmt.Fprintf(t.w(), "\t.quad %s\n", dataLabel(pfx, item))
 			} else {
 				fmt.Fprintf(t.w(), "\t.quad %d\n", item.Value)
 			}
 		case "s":
 			if item.Label != "" {
-				fmt.Fprintf(t.w(), "\t.word %s%s\n", pfx, item.Label)
+				fmt.Fprintf(t.w(), "\t.word %s\n", dataLabel(pfx, item))
 			} else {
 				fmt.Fprintf(t.w(), "\t.word %d\n", uint32(item.Value))
 			}
 		case "d":
 			if item.Label != "" {
-				fmt.Fprintf(t.w(), "\t.quad %s%s\n", pfx, item.Label)
+				fmt.Fprintf(t.w(), "\t.quad %s\n", dataLabel(pfx, item))
 			} else {
 				fmt.Fprintf(t.w(), "\t.quad %d\n", uint64(item.Value))
 			}

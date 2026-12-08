@@ -87,3 +87,64 @@ export function :outer $t() {
 		t.Errorf("nested field ref: len=%d count=%d", outer.Fields[1].Len, outer.Fields[1].Count)
 	}
 }
+
+func TestParseExternRefs(t *testing.T) {
+	input := `
+data $msg = { b "ok", b 0 }
+export function w $main() {
+@start
+	%r =w call extern $puts(l $msg)
+	%p =l add thread extern $tls, 0
+	%v =w load %p
+	ret %v
+}
+`
+	p := parser.NewParser(input)
+	funcs := p.Parse()
+	if err := p.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(funcs) != 1 {
+		t.Fatalf("expected 1 function, got %d", len(funcs))
+	}
+}
+
+func TestParseCprocStyleInput(t *testing.T) {
+	input := `
+type :va_list = align 8 { 32 }
+thread export data $t = align 4 { w 1, }
+export data $"x" = align 8 { l $a + 4, h 1 2 3, s s_0.5, d d_-0, b "a\012\000", }
+export function $"g"() {
+@start
+	hlt
+}
+`
+	p := parser.NewParser(input)
+	funcs := p.Parse()
+	if err := p.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(funcs) != 1 || funcs[0].Name != "g" {
+		t.Fatalf("unexpected functions: %+v", funcs)
+	}
+	if got := funcs[0].Types[0].Size; got != 32 {
+		t.Fatalf("dark type size = %d, want 32", got)
+	}
+	data := p.GetData()
+	if len(data) != 2 {
+		t.Fatalf("expected 2 data objects, got %d", len(data))
+	}
+	x := data[1]
+	if x.Label != "x" || !x.Exported {
+		t.Fatalf("unexpected data label: %+v", x)
+	}
+	if len(x.Items) != 7 {
+		t.Fatalf("expected 7 data items, got %d", len(x.Items))
+	}
+	if x.Items[0].Label != "a" || x.Items[0].Value != 4 {
+		t.Fatalf("address item = %+v", x.Items[0])
+	}
+	if !x.Items[6].IsString || x.Items[6].String != "a\n\x00" {
+		t.Fatalf("string item = %+v", x.Items[6])
+	}
+}

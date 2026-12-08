@@ -80,6 +80,8 @@ func dumpJump(w io.Writer, b *Block) {
 		fmt.Fprintln(w, "  ret")
 	case Jretw, Jretl, Jrets, Jretd, Jretc:
 		fmt.Fprintf(w, "  ret %s\n", j.Arg)
+	case Jhlt:
+		fmt.Fprintln(w, "  hlt")
 	default:
 		fmt.Fprintln(w, "  ; no terminator")
 	}

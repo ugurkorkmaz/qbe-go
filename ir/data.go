@@ -8,10 +8,11 @@ package ir
 //	{ w 42, l 7 }       -> word and long constants
 //	{ l $other }        -> Type="l", Label="other"
 type DataItem struct {
-	Type   string // "b", "h", "w", "l", "s", "d", or "z" (zero bytes)
-	Label  string // symbol reference, when non-empty
-	Value  int64  // numeric value otherwise
-	String string // raw bytes for a "b" string item
+	Type     string // "b", "h", "w", "l", "s", "d", or "z" (zero bytes)
+	Label    string // symbol reference, when non-empty
+	Value    int64  // numeric value, or label offset
+	String   string // raw bytes for a "b" string item
+	IsString bool   // String is an actual (possibly empty) string item
 }
 
 // Data is a global data object such as a string or a global array.

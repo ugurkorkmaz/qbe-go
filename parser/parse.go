@@ -142,7 +142,12 @@ func (p *Parser) Parse() (funcs []*ir.Function) {
 		case TokIdent:
 			if p.tok.Val == "thread" {
 				p.next()
-				p.parseData(false, true)
+				exported := false
+				if p.tok.Kind == TokExport {
+					p.next()
+					exported = true
+				}
+				p.parseData(exported, true)
 			} else {
 				p.failf("unexpected top-level token %v (%q)", p.tok.Kind, p.tok.Val)
 			}
@@ -482,7 +487,9 @@ func (p *Parser) parseInstruction() {
 			return
 		}
 		if !p.retVoid {
-			p.failf("function must return a value of class %s", p.retCls)
+			// Frontends may leave an unreachable join block with a bare
+			// "ret" in a value-returning function. Keep it as a void return;
+			// reachability cleanup removes such blocks before code emission.
 		}
 		p.currentBlock()
 		p.builder.RetVoid()
@@ -545,6 +552,11 @@ func (p *Parser) parseInstruction() {
 		}
 		p.currentBlock()
 		p.builder.Ins(ir.Ovastart, ir.Kx, ir.Undef, args[0], ir.Undef, ir.Undef)
+		return
+	case "hlt":
+		p.next()
+		p.currentBlock()
+		p.currentBlock().Jmp = ir.Jump{Type: ir.Jhlt}
 		return
 	}
 
@@ -755,16 +767,26 @@ func (p *Parser) parseRef() ir.Ref {
 		p.next()
 		return p.getGlobal(name)
 	case TokNumber:
-		val, err := strconv.ParseInt(p.tok.Val, 0, 64)
+		val, err := parseBits(p.tok.Val)
 		if err != nil {
 			p.failf("invalid number %q", p.tok.Val)
 		}
 		p.next()
-		return p.builder.Con(uint64(val))
+		return p.builder.Con(val)
 	case TokIdent:
 		val := p.tok.Val
+		if val == "extern" {
+			// QBE permits an "extern" qualifier before a global symbol. The
+			// target already treats symbols without a local definition as
+			// external, so the qualifier does not need a separate IR flag.
+			p.next()
+			return p.parseRef()
+		}
 		if val == "thread" {
 			p.next()
+			if p.tok.Kind == TokIdent && p.tok.Val == "extern" {
+				p.next()
+			}
 			nameTok := p.tok
 			p.expect(TokGlobal)
 			sym := p.getGlobal(nameTok.Val)
@@ -905,12 +927,9 @@ func (p *Parser) parseTypeBody(ty *ir.Type) {
 			f.Count = p.parseOptionalCount()
 			f.Len = f.Count
 		case TokNumber:
-			// QBE uses "{ 0 }" as an opaque/dark type marker.
-			n := p.parseUint()
-			if n != 0 {
-				p.failf("unexpected number in type body")
-			}
+			// QBE uses "{ N }" as an opaque/dark type marker with N bytes.
 			ty.IsDark = true
+			ty.Size = p.parseUint()
 			if p.tok.Kind == TokComma {
 				p.next()
 			}
@@ -994,7 +1013,6 @@ func (p *Parser) layoutType(idx int) {
 		if ty.Align == 0 {
 			ty.Align = 1
 		}
-		ty.Size = 0
 		return
 	}
 
@@ -1043,32 +1061,48 @@ func (p *Parser) parseData(exported bool, thread bool) {
 		}
 		typ := p.tok.Val
 		p.expect(TokIdent)
-
-		item := ir.DataItem{Type: typ}
-		switch typ {
-		case "z":
-			item.Value = p.parseDataNumber()
-		case "b", "h", "w", "l", "s", "d":
-			switch p.tok.Kind {
-			case TokString:
-				if typ != "b" {
-					p.failf("string literal is only valid for b data items")
-				}
-				item.String = p.tok.Val
-				p.next()
-			case TokNumber:
-				item.Value = p.parseDataNumber()
-			case TokGlobal:
-				item.Label = p.tok.Val
-				p.next()
-			default:
-				p.failf("expected data value, got %v (%q)", p.tok.Kind, p.tok.Val)
-			}
-		default:
+		if typ != "b" && typ != "h" && typ != "w" && typ != "l" && typ != "s" && typ != "d" && typ != "z" {
 			p.failf("unknown data item type %q", typ)
 		}
-		d.Items = append(d.Items, item)
 
+		for {
+			item := ir.DataItem{Type: typ}
+			switch typ {
+			case "z":
+				item.Value = p.parseDataNumber()
+			case "b", "h", "w", "l", "s", "d":
+				switch p.tok.Kind {
+				case TokString:
+					if typ != "b" {
+						p.failf("string literal is only valid for b data items")
+					}
+					item.String = p.tok.Val
+					item.IsString = true
+					p.next()
+				case TokNumber:
+					item.Value = p.parseDataNumber()
+				case TokGlobal:
+					item.Label = p.tok.Val
+					p.next()
+					if p.tok.Kind == TokPlus {
+						p.next()
+						item.Value = p.parseDataNumber()
+					}
+				case TokIdent:
+					if typ != "s" && typ != "d" {
+						p.failf("expected data value, got %v (%q)", p.tok.Kind, p.tok.Val)
+					}
+					item.Value = p.parseDataFloat(typ)
+				default:
+					p.failf("expected data value, got %v (%q)", p.tok.Kind, p.tok.Val)
+				}
+			}
+			d.Items = append(d.Items, item)
+			if p.tok.Kind != TokComma && p.tok.Kind != TokRBrace {
+				continue
+			}
+			break
+		}
 		if p.tok.Kind == TokComma {
 			p.next()
 		}
@@ -1077,14 +1111,55 @@ func (p *Parser) parseData(exported bool, thread bool) {
 	p.data = append(p.data, d)
 }
 
-// parseDataNumber parses and consumes a signed data value.
+// parseBits parses a decimal or hexadecimal bit pattern. Values above
+// MaxInt64 are accepted as their two's-complement representation, since QBE
+// printers emit unsigned constants for negative bit patterns.
+func parseBits(text string) (uint64, error) {
+	if strings.HasPrefix(text, "-") {
+		v, err := strconv.ParseInt(text, 0, 64)
+		return uint64(v), err
+	}
+	if v, err := strconv.ParseUint(text, 0, 64); err == nil {
+		return v, nil
+	}
+	v, err := strconv.ParseInt(text, 0, 64)
+	return uint64(v), err
+}
+
+// parseDataNumber parses and consumes a data value.
 func (p *Parser) parseDataNumber() int64 {
-	val, err := strconv.ParseInt(p.tok.Val, 0, 64)
+	val, err := parseBits(p.tok.Val)
 	if err != nil {
 		p.failf("invalid number %q", p.tok.Val)
 	}
 	p.next()
-	return val
+	return int64(val)
+}
+
+// parseDataFloat parses a QBE float/double constant (for example s_1.5 or
+// d_inf) and returns its bit pattern.
+func (p *Parser) parseDataFloat(typ string) int64 {
+	text := p.tok.Val
+	bits := 64
+	if typ == "s" {
+		bits = 32
+	}
+	prefix := "d_"
+	if typ == "s" {
+		prefix = "s_"
+	}
+	if !strings.HasPrefix(text, prefix) {
+		p.failf("invalid %s literal %q", typ, text)
+	}
+	f, err := strconv.ParseFloat(strings.TrimPrefix(text, prefix), bits)
+	if err != nil {
+		p.failf("invalid %s literal %q", typ, text)
+	}
+	p.next()
+	if typ == "s" {
+		return int64(math.Float32bits(float32(f)))
+	}
+	return int64(math.Float64bits(f))
 }
 
 // lookupOp maps a textual QBE operation to its IR opcode. It returns false for

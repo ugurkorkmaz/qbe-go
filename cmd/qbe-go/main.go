@@ -148,7 +148,7 @@ func newTarget(name string) (arch.Target, error) {
 		return &arm64.ARM64Target{Apple: false}, nil
 	case "arm64_apple":
 		return &arm64.ARM64Target{Apple: true}, nil
-	case "amd64":
+	case "amd64", "amd64_sysv":
 		return &amd64.AMD64Target{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported target %q (use -targets)", name)
@@ -172,6 +172,7 @@ func printTargets(w io.Writer) {
 	fmt.Fprintln(w, "arm64_apple  macOS ARM64 (Mach-O)")
 	fmt.Fprintln(w, "arm64        Linux ARM64 (ELF/AAPCS64)")
 	fmt.Fprintln(w, "amd64        Linux x86_64 (ELF/System V)")
+	fmt.Fprintln(w, "amd64_sysv   alias for amd64")
 }
 
 func readInput(path string, stdin io.Reader) ([]byte, error) {
@@ -244,7 +245,7 @@ Compile QBE SSA to assembly. Use "-" as the input path to read stdin.
 
 Options:
   -o path       output file, or - for stdout (default: stdout)
-  -t target     target: arm64_apple, arm64, amd64 (default: %s)
+  -t target     target: arm64_apple, arm64, amd64/amd64_sysv (default: %s)
   -O0           disable optimizations
   -O1           enable optimizations (default)
   -g            emit source line debug directives (ARM64)
