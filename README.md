@@ -16,14 +16,15 @@ enough to use as a compiler-backend playground. The primary target is
 (`arm64`, AAPCS64) shares the same backend, optimizations, and register
 allocator and is validated by the same compile/assemble/runtime suite.
 
-> **Project status:** active prototype, latest release **v0.8.1**. The ARM64
+> **Project status:** active prototype, latest release **v0.9.0**. The ARM64
 > pipeline passes the upstream corpus plus the `_gcm2` non-SSA stress case on
 > both macOS arm64 and Linux arm64: **59 compile/assemble tests** and **57
 > opt-in runtime tests**, plus semantic, differential, ABI, regalloc, and
-> frontend suites on both targets. Representative object sizes now track C QBE
-> closely. The experimental Linux/System V AMD64 target passes all 59 corpus
-> tests plus the `dark` and `_chacha20` cases: **61 compile/assemble tests** and
-> **58 opt-in runtime tests** on x86_64.
+> frontend suites on both targets. The experimental Linux/System V AMD64
+> target passes all 59 corpus tests plus the `dark` and `_chacha20` cases
+> (**61 compile/assemble tests** and **58 opt-in runtime tests** on x86_64).
+> Its 59-test corpus text total is now slightly smaller than C QBE 1.3, runtime
+> is at parity, and legacy BF compile work is down to roughly 2x C QBE.
 
 ---
 
@@ -77,7 +78,7 @@ approachable:
 
 | | |
 |---|---|
-| **Latest release** | v0.8.1 |
+| **Latest release** | v0.9.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Secondary target** | `linux/arm64`, target name `arm64` (ELF/AAPCS64) |
@@ -892,7 +893,7 @@ The CI workflow uploads `coverage.out` as an artifact.
 
 ### Releases
 
-The current release is **v0.8.1**. Tagging a commit with `v*` triggers
+The current release is **v0.9.0**. Tagging a commit with `v*` triggers
 `.github/workflows/release.yml`. The workflow builds versioned `darwin/arm64`,
 `linux/arm64`, and `linux/amd64` archives, generates a combined `SHA256SUMS`,
 and publishes the assets to the GitHub release. Release builds inject the tag
