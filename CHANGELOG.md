@@ -9,11 +9,19 @@ All notable changes to this project will be documented in this file.
 - AMD64 PIE and shared-library support: exported/external data and address
   references use GOTPCREL, TLS uses initial-exec, and regression tests cover
   shared-library PIC and external TLS.
+- ARM64 PIE and shared-library support: exported/external address references
+  use GOT page relocations while local symbols stay direct. Regression tests
+  cover exported data, thread-local data, external data, and external TLS in
+  shared libraries.
 
 ### Changed
 
 - AMD64 is promoted from an experimental target to a supported Linux/System V
   target.
+- ARM64 and AMD64 are now documented as production-supported targets for
+  macOS/Linux ARM64 and Linux/System V AMD64 respectively. Targets can
+  pre-register symbol definitions so local function addresses use direct
+  relocations even when the function is emitted later.
 
 ## [v0.9.0] - 2026-12-08
 

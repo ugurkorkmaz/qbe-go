@@ -58,6 +58,16 @@ func Compile(funcs []*ir.Function, data []*ir.Data, globals []string, target arc
 
 // CompileWithOptions is Compile with explicit pipeline options.
 func CompileWithOptions(funcs []*ir.Function, data []*ir.Data, globals []string, target arch.Target, opts Options) error {
+	// Let targets pre-register all definitions so code can use direct
+	// relocations for local symbols even when they are emitted later.
+	if definer, ok := target.(arch.SymbolDefiner); ok {
+		for _, d := range data {
+			definer.DefineSymbol(d.Label, d.Exported)
+		}
+		for _, f := range funcs {
+			definer.DefineSymbol(f.Name, f.Exported)
+		}
+	}
 	for _, d := range data {
 		target.EmitData(d)
 	}

@@ -17,7 +17,12 @@ func (t *ARM64Target) emitELFStackNote() {
 }
 
 // emitELFSymAddr materializes a global symbol address using ELF relocations.
-func (t *ARM64Target) emitELFSymAddr(reg, sym string) {
+func (t *ARM64Target) emitELFSymAddr(reg, sym string, got bool) {
+	if got {
+		fmt.Fprintf(t.w(), "\tadrp %s, :got:%s\n", reg, sym)
+		fmt.Fprintf(t.w(), "\tldr %s, [%s, :got_lo12:%s]\n", reg, reg, sym)
+		return
+	}
 	fmt.Fprintf(t.w(), "\tadrp %s, %s\n", reg, sym)
 	fmt.Fprintf(t.w(), "\tadd %s, %s, :lo12:%s\n", reg, reg, sym)
 }

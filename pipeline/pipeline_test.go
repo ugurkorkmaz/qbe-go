@@ -42,3 +42,33 @@ func TestCompileSSARejectsParseErrors(t *testing.T) {
 		t.Fatal("expected a parse error")
 	}
 }
+
+func TestCompilePreRegistersFunctionSymbols(t *testing.T) {
+	var out bytes.Buffer
+	target := &arm64.ARM64Target{Out: &out}
+	const src = `function l $addr() {
+@start
+	ret $callee
+}
+
+function w $callee() {
+@start
+	ret 1
+}
+
+function l $external() {
+@start
+	ret $ext
+}
+`
+	if err := pipeline.CompileSSA([]byte(src), target); err != nil {
+		t.Fatal(err)
+	}
+	asm := out.String()
+	if !strings.Contains(asm, "adrp x0, callee\n\tadd x0, x0, :lo12:callee") {
+		t.Fatalf("local function address should be direct:\n%s", asm)
+	}
+	if !strings.Contains(asm, "adrp x0, :got:ext\n\tldr x0, [x0, :got_lo12:ext]") {
+		t.Fatalf("external function address should use the GOT:\n%s", asm)
+	}
+}

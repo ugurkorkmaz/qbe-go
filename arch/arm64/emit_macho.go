@@ -7,8 +7,14 @@ import (
 )
 
 // emitMachOSymAddr materializes a global symbol address with Mach-O page
-// relocations.
-func (t *ARM64Target) emitMachOSymAddr(reg, sym string) {
+// relocations. External and interposable symbols need a GOT load; local
+// symbols can use a direct page-relative address.
+func (t *ARM64Target) emitMachOSymAddr(reg, sym string, got bool) {
+	if got {
+		fmt.Fprintf(t.w(), "\tadrp %s, %s@GOTPAGE\n", reg, sym)
+		fmt.Fprintf(t.w(), "\tldr %s, [%s, %s@GOTPAGEOFF]\n", reg, reg, sym)
+		return
+	}
 	fmt.Fprintf(t.w(), "\tadrp %s, %s@PAGE\n", reg, sym)
 	fmt.Fprintf(t.w(), "\tadd %s, %s, %s@PAGEOFF\n", reg, reg, sym)
 }
