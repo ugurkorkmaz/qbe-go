@@ -10,7 +10,8 @@ type amd64CallArg struct {
 	onStack  bool
 	stkOff   int
 	stkSize  int
-	stageOff int
+	stage    [2]bool
+	stageOff [2]int
 	regs     [2]int
 	nreg     int
 }
@@ -218,7 +219,9 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 				gi, fi := gp, fp
 				p.nreg = c.chunks()
 				for n := 0; n < p.nreg; n++ {
-					if chunkClass(c, n).IsFloat() {
+					cls := chunkClass(c, n)
+					p.stage[n] = cls.IsFloat()
+					if cls.IsFloat() {
 						p.regs[n] = sysvFPR[fi]
 						fi++
 					} else {
@@ -243,6 +246,7 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 			if arg.Cls.IsFloat() {
 				if fp < len(sysvFPR) {
 					p.regs[0], p.nreg = sysvFPR[fp], 1
+					p.stage[0] = true
 					fp++
 				} else {
 					p.onStack, p.stkOff, p.stkSize = true, stack, 8
@@ -273,10 +277,15 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 		if p.onStack {
 			continue
 		}
-		p.stageOff = stageOff
 		if p.isAgg {
-			stageOff += 8 * p.nreg
-		} else {
+			for n := 0; n < p.nreg; n++ {
+				if p.stage[n] {
+					p.stageOff[n] = stageOff
+					stageOff += 8
+				}
+			}
+		} else if p.stage[0] {
+			p.stageOff[0] = stageOff
 			stageOff += 8
 		}
 	}
@@ -321,14 +330,18 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 		})
 	}
 
-	// Stage register arguments in memory so the parallel moves into the ABI
-	// registers cannot clobber one another or an environment value.
+	// GPR arguments move directly: the allocator keeps call-live temporaries
+	// out of the ABI registers. Floating-point and SSE chunks are staged
+	// because every XMM register is caller-saved and allocatable.
 	for _, p := range plan {
 		if p.onStack {
 			continue
 		}
 		if p.isAgg {
 			for n := 0; n < p.nreg; n++ {
+				if !p.stage[n] {
+					continue
+				}
 				cls := chunkClass(p.agg, n)
 				tmp := f.NewTmp("argstage", cls)
 				out = append(out, ir.Instruction{
@@ -339,15 +352,18 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 				out = append(out, ir.Instruction{
 					Op: storeOp(cls), Cls: cls,
 					Arg: [3]ir.Ref{tmp, ir.PhysicalReg(RSP), ir.Undef},
-					Off: int32(p.stageOff + n*8),
+					Off: int32(p.stageOff[n]),
 				})
 			}
+			continue
+		}
+		if !p.stage[0] {
 			continue
 		}
 		out = append(out, ir.Instruction{
 			Op: storeOp(p.ins.Cls), Cls: p.ins.Cls,
 			Arg: [3]ir.Ref{p.ins.Arg[0], ir.PhysicalReg(RSP), ir.Undef},
-			Off: int32(p.stageOff),
+			Off: int32(p.stageOff[0]),
 		})
 	}
 	if hasEnv {
@@ -386,19 +402,34 @@ func (t *AMD64Target) lowerCall(f *ir.Function, args []ir.Instruction, call ir.I
 		if p.isAgg {
 			for n := 0; n < p.nreg; n++ {
 				cls := chunkClass(p.agg, n)
-				out = append(out, ir.Instruction{
-					Op: ir.Oload, Cls: cls, To: ir.PhysicalReg(p.regs[n]),
-					Arg: [3]ir.Ref{ir.PhysicalReg(RSP), ir.Undef, ir.Undef},
-					Off: int32(p.stageOff + n*8),
-				})
+				if p.stage[n] {
+					out = append(out, ir.Instruction{
+						Op: ir.Oload, Cls: cls, To: ir.PhysicalReg(p.regs[n]),
+						Arg: [3]ir.Ref{ir.PhysicalReg(RSP), ir.Undef, ir.Undef},
+						Off: int32(p.stageOff[n]),
+					})
+				} else {
+					out = append(out, ir.Instruction{
+						Op: ir.Oload, Cls: cls, To: ir.PhysicalReg(p.regs[n]),
+						Arg: [3]ir.Ref{p.ins.Arg[1], ir.Undef, ir.Undef},
+						Off: int32(n * 8),
+					})
+				}
 			}
 			continue
 		}
-		out = append(out, ir.Instruction{
-			Op: ir.Oload, Cls: p.ins.Cls, To: ir.PhysicalReg(p.regs[0]),
-			Arg: [3]ir.Ref{ir.PhysicalReg(RSP), ir.Undef, ir.Undef},
-			Off: int32(p.stageOff),
-		})
+		if p.stage[0] {
+			out = append(out, ir.Instruction{
+				Op: ir.Oload, Cls: p.ins.Cls, To: ir.PhysicalReg(p.regs[0]),
+				Arg: [3]ir.Ref{ir.PhysicalReg(RSP), ir.Undef, ir.Undef},
+				Off: int32(p.stageOff[0]),
+			})
+		} else {
+			out = append(out, ir.Instruction{
+				Op: ir.Ocopy, Cls: p.ins.Cls, To: ir.PhysicalReg(p.regs[0]),
+				Arg: [3]ir.Ref{p.ins.Arg[0], ir.Undef, ir.Undef},
+			})
+		}
 	}
 	if hasEnv {
 		out = append(out, ir.Instruction{

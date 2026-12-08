@@ -17,6 +17,9 @@ All notable changes to this project will be documented in this file.
 - The `qbe-go` CLI now supports stdin/stdout through `-`, atomic `-o` file
   writes, `-O0`/`-O1`, target listing with `-targets` or `-t ?`, and cleaner
   usage/error exit codes.
+- AMD64 uses direct GPR call arguments (staging only FP/SSE values), shorter
+  constant materialization, and push/pop callee-save sequences. The corpus
+  `.text` total drops from 18,652 B to 15,918 B against C QBE.
 
 ## [v0.8.1] - 2026-12-08
 

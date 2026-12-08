@@ -162,6 +162,12 @@ func (ga *graphAllocator) computePhysicalLiveness() {
 		for j := len(b.Ins) - 1; j >= 0; j-- {
 			ins := &b.Ins[j]
 
+			// A physical register's value after a definition overlaps
+			// every temporary that is live after the instruction. Record
+			// that conflict before converting the physical set to
+			// live-before for uses.
+			ga.notePhysicalConflict(&live, physLive)
+
 			if ins.Op == ir.Ocall || ins.Op == ir.Otlsaddr {
 				for t := uint32(0); t < ga.n; t++ {
 					if !live.Has(t) {

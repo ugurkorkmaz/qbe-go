@@ -96,7 +96,7 @@ func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 			return
 		}
 		if ins.Cls == ir.Kl {
-			fmt.Fprintf(t.w(), "\tmovabsq $%d, %s\n", val, dst)
+			t.emitInt64Const(ins.To, val, f)
 		} else {
 			fmt.Fprintf(t.w(), "\tmovl $%d, %s\n", int32(val), dst)
 		}
@@ -107,6 +107,21 @@ func (t *AMD64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 	default:
 		t.fail("amd64: unsupported copy source %v", src.Kind)
 	}
+}
+
+// emitInt64Const uses the shortest x86-64 form for a constant. Sign-extended
+// imm32 values use movq; positive imm32 values can use a zero-extending movl.
+func (t *AMD64Target) emitInt64Const(to ir.Ref, val uint64, f *ir.Function) {
+	signed := int64(val)
+	if signed >= -2147483648 && signed <= 2147483647 {
+		fmt.Fprintf(t.w(), "\tmovq $%d, %s\n", signed, t.reg(to, ir.Kl, f))
+		return
+	}
+	if val <= 0xffffffff {
+		fmt.Fprintf(t.w(), "\tmovl $%d, %s\n", uint32(val), t.Reg32Name(to, ir.Kw, f))
+		return
+	}
+	fmt.Fprintf(t.w(), "\tmovabsq $%d, %s\n", val, t.reg(to, ir.Kl, f))
 }
 
 func (t *AMD64Target) emitBinop(ins ir.Instruction, f *ir.Function) {
