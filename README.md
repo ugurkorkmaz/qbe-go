@@ -951,10 +951,12 @@ The workflow in `.github/workflows/ci.yml` runs on pull requests and manual
 dispatch, not on post-merge `main` pushes. Main uses a ruleset that requires a
 pull request and all five checks before merge:
 
-- **macOS arm64:** same-repository PRs run on a self-hosted Apple-silicon
-  runner; fork PRs fall back to GitHub-hosted macOS. The job runs formatting,
-  `go vet`, the full compile/assemble suite, a benchmark smoke run, and the
-  opt-in runtime suites.
+- **macOS arm64:** trusted same-repository PRs (`OWNER`, `MEMBER`, or
+  `COLLABORATOR`) run on a self-hosted Apple-silicon runner; fork and bot PRs
+  fall back to GitHub-hosted macOS. The job runs formatting, `go vet`, the full
+  compile/assemble suite, a benchmark smoke run, and the opt-in runtime suites.
+  The self-hosted runner still runs as the host user; use a dedicated user or
+  VM if stronger isolation is required.
 - **Linux build:** `go vet`, the platform-independent suite, AMD64 compile/
   assemble tests, cproc integration, and the full Hare suite, plus the opt-in
   upstream runtime corpus on x86_64.
