@@ -239,17 +239,23 @@ See [Testing](#testing) for the safety model and corpus details.
 ## CLI Reference
 
 ```text
-qbe-go [-o output.s] [-t target] <input.ssa>
+qbe-go [options] <input.ssa | ->
 ```
 
 | Flag | Default | Description |
 |---|---|---|
-| `-o` | standard output | Write assembly to a file instead of stdout. |
-| `-t` | `arm64_apple` on macOS, otherwise `arm64` | Select the target backend. Supported values: `arm64`, `arm64_apple`. |
-| `-g` | off | Emit `.file`/`.loc` source line directives for DWARF line tables. |
+| `-o` | standard output | Write assembly to a file; use `-` for stdout. File output is written atomically after a successful compile. |
+| `-t` | host target | Select the target backend: `arm64_apple`, `arm64`, or `amd64`. Use `-t ?` or `-targets` to list them. |
+| `-O0` | off | Disable the optimization pipeline. |
+| `-O1` | on | Enable optimizations (the default). |
+| `-g` | off | Emit `.file`/`.loc` source line directives for DWARF line tables (ARM64). |
 | `-dump-ir` | off | Dump IR after each pipeline stage to stderr. |
+| `-targets` | off | List available targets and exit. |
 | `-version` | off | Print the build version and exit. |
-| positional argument | required | Input `.ssa` file. |
+| positional argument | required | Input `.ssa` file, or `-` to read stdin. |
+
+The default target is `arm64_apple` on macOS arm64, `arm64` on Linux arm64,
+and `amd64` on Linux x86_64.
 
 Examples:
 
@@ -257,8 +263,14 @@ Examples:
 # Write assembly to stdout.
 ./qbe-go input.ssa > out.s
 
+# Read stdin and write stdout.
+cat input.ssa | ./qbe-go -t amd64 -o - -
+
 # Write to a file.
 ./qbe-go -o out.s input.ssa
+
+# Disable optimizations.
+./qbe-go -O0 -o out.s input.ssa
 
 # Explicitly select the Apple ARM64 backend.
 ./qbe-go -t arm64_apple -o out.s input.ssa
@@ -266,13 +278,13 @@ Examples:
 # Emit ELF/AAPCS64 assembly for Linux ARM64.
 ./qbe-go -t arm64 -o out.s input.ssa
 
-# Emit System V assembly for Linux x86_64 (scalar spike).
+# Emit System V assembly for Linux x86_64.
 ./qbe-go -t amd64 -o out.s input.ssa
 ```
 
 Flags must appear before the input path, following Go's standard `flag`
-package behavior. If parsing or emission fails, the CLI exits with an error
-instead of producing partial output silently.
+package behavior. Parsing and compile errors return exit code 2 and 1,
+respectively. A failed compile leaves an existing `-o` file untouched.
 
 ### How output is organized
 
