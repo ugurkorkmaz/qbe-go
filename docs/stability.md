@@ -66,7 +66,9 @@ more often than the high-level `pipeline.CompileSSA` entry point.
   `arch/amd64` as a reference.
 
 All exported declarations in these packages carry Go doc comments. Target
-internals and test-only helpers are deliberately unexported.
+internals and test-only helpers are deliberately unexported. The
+`internal/apidoc` test runs with the normal suite and fails when a supported
+public package gains an undocumented export.
 
 ## Deprecation policy
 
