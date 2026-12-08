@@ -114,7 +114,7 @@ The backend covers:
   selected extension tests (`env`, `tls`, `vararg1`, `vararg2`).
 - Linux/System V AMD64: scalar integer/float calls, SysV aggregate
   classification (register and memory), `sret` returns, variadic functions,
-  local-exec TLS, `blit`, conversions, and `env`.
+  local-exec TLS, dynamic stack allocation, `blit`, conversions, and `env`.
 
 Known exclusions and deliberate limitations are listed in
 [Limitations and Roadmap](#limitations-and-roadmap).
@@ -1080,8 +1080,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
   PIE/shared-library edge cases and distro/toolchain combinations are narrower.
 - **AMD64 is experimental.** It is Linux/System V only and uses local-exec TLS.
   Scalar values, aggregates, variadics, stack arguments, `blit`, and the
-  upstream corpus are covered, but external/shared-library TLS, dynamic-sized
-  allocation edge cases, PIE/shared-library linking, and the Windows ABI are not.
+  upstream corpus are covered, but external/shared-library TLS, PIE/shared-
+  library linking, and the Windows ABI are not.
 - **Conservative alias roots.** GVN is offset- and width-sensitive within a
   root, but does not yet have full points-to analysis. Store forwarding and DSE
   are block-local.
@@ -1101,8 +1101,8 @@ users can replace any stage while keeping the rest of the pipeline intact.
   elimination.
 - More aggressive conditional constant propagation and loop optimizations.
 - Further register-allocation and copy-coalescing tuning.
-- Promote AMD64 from experimental: dynamic allocation, external TLS/PIE and
-  shared libraries, and the Windows ABI.
+- Promote AMD64 from experimental: external TLS/PIE and shared libraries,
+  and the Windows ABI.
 - More upstream QBE tests and cross-target CI.
 
 ---
