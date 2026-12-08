@@ -116,19 +116,46 @@ func (t *ARM64Target) emitMoveImm(dst string, val uint64, wide bool) {
 		return
 	}
 
-	first := val & 0xffff
+	mask := ^uint64(0)
+	maxShift := 48
 	if !wide {
-		first = val & 0xffff
+		mask = 0xffffffff
+		maxShift = 16
 	}
-	fmt.Fprintf(t.w(), "\tmovz %s, #%d\n", dst, first)
+	val &= mask
 
-	for shift := 16; shift < 64; shift += 16 {
-		chunk := (val >> shift) & 0xffff
+	// Pick movz or movn depending on which needs fewer 16-bit chunks. movz
+	// starts with zeros above the low chunk, while movn starts with ones.
+	// In particular, small negative constants such as -1 and -8 become one
+	// movn instruction instead of a movz plus several movk instructions.
+	movzCount := 1
+	movnCount := 1
+	for shift := 16; shift <= maxShift; shift += 16 {
+		chunk := (val >> uint(shift)) & 0xffff
+		if chunk != 0 {
+			movzCount++
+		}
+		if chunk != 0xffff {
+			movnCount++
+		}
+	}
+
+	if movnCount < movzCount {
+		fmt.Fprintf(t.w(), "\tmovn %s, #%d\n", dst, (^val)&0xffff)
+		for shift := 16; shift <= maxShift; shift += 16 {
+			chunk := (val >> uint(shift)) & 0xffff
+			if chunk != 0xffff {
+				fmt.Fprintf(t.w(), "\tmovk %s, #%d, lsl #%d\n", dst, chunk, shift)
+			}
+		}
+		return
+	}
+
+	fmt.Fprintf(t.w(), "\tmovz %s, #%d\n", dst, val&0xffff)
+	for shift := 16; shift <= maxShift; shift += 16 {
+		chunk := (val >> uint(shift)) & 0xffff
 		if chunk != 0 {
 			fmt.Fprintf(t.w(), "\tmovk %s, #%d, lsl #%d\n", dst, chunk, shift)
-		}
-		if !wide && shift == 16 {
-			break
 		}
 	}
 }
@@ -156,9 +183,63 @@ func (t *ARM64Target) emitBinop(name string, ins ir.Instruction, f *ir.Function)
 		return
 	}
 
+	// Fold small add/sub immediates into the instruction instead of
+	// materializing them in a scratch register.
+	if name == "add" || name == "sub" {
+		if imm, ok := intConst(ins.Arg[1], ins.Cls, f); ok {
+			if op, amount, ok := addSubImmediate(name, imm); ok {
+				src := t.intOperand(ins.Arg[0], ins.Cls, f, scratchGPR0)
+				fmt.Fprintf(t.w(), "\t%s %s, %s, #%d\n", op, dst, src, amount)
+				return
+			}
+		}
+		if name == "add" {
+			if imm, ok := intConst(ins.Arg[0], ins.Cls, f); ok {
+				if op, amount, ok := addSubImmediate(name, imm); ok {
+					src := t.intOperand(ins.Arg[1], ins.Cls, f, scratchGPR0)
+					fmt.Fprintf(t.w(), "\t%s %s, %s, #%d\n", op, dst, src, amount)
+					return
+				}
+			}
+		}
+	}
+
 	src1 := t.intOperand(ins.Arg[0], ins.Cls, f, scratchGPR0)
 	src2 := t.intOperand(ins.Arg[1], ins.Cls, f, scratchGPR1)
 	fmt.Fprintf(t.w(), "\t%s %s, %s, %s\n", name, dst, src1, src2)
+}
+
+// intConst returns the signed value of an integer constant reference.
+func intConst(r ir.Ref, cls ir.Class, f *ir.Function) (int64, bool) {
+	switch r.Kind {
+	case ir.RInt:
+		return int64(int32(r.Val)), true
+	case ir.RCon:
+		if int(r.Val) >= len(f.Constants) {
+			return 0, false
+		}
+		v := f.Constants[r.Val].Val
+		if cls.IsWide() {
+			return int64(v), true
+		}
+		return int64(int32(v)), true
+	}
+	return 0, false
+}
+
+// addSubImmediate rewrites an add/sub with a small immediate into a single
+// ARM64 immediate instruction. Negative immediates flip the operation.
+func addSubImmediate(op string, imm int64) (string, uint64, bool) {
+	if imm >= 0 && imm <= 4095 {
+		return op, uint64(imm), true
+	}
+	if imm < 0 && -imm <= 4095 {
+		if op == "add" {
+			return "sub", uint64(-imm), true
+		}
+		return "add", uint64(-imm), true
+	}
+	return "", 0, false
 }
 
 // emitCmp emits a comparison followed by cset. The branch-fusion path uses

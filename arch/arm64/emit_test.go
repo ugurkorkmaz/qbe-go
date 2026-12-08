@@ -59,6 +59,22 @@ func assertNotContains(t *testing.T, asm, want string) {
 	}
 }
 
+func TestAddSubImmediateFolding(t *testing.T) {
+	b := builder.NewBuilder("add_sub_imm")
+	b.Block("start")
+	p := b.Param(ir.Kw, "p")
+	a := b.Add(ir.Kw, p, ir.NewInt(8))
+	c := b.Sub(ir.Kw, a, ir.NewInt(-4))
+	b.Ret(ir.Kw, c)
+
+	asm := compile(t, b.Build())
+	assertContains(t, asm, "add w")
+	assertContains(t, asm, "#8")
+	assertContains(t, asm, "#4")
+	assertNotContains(t, asm, "movz")
+	assertNotContains(t, asm, "movn")
+}
+
 func TestIntegerCompareUsesImmediate(t *testing.T) {
 	b := builder.NewBuilder("cmp_immediate")
 	b.Block("start")

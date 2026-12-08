@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The runtime comparison script reports child-process CPU time, which is more
+  stable than wall-clock timing for sub-10 ms workloads.
+- ARM64 small add/sub immediates fold into single instructions, and large
+  constants use `movn` when it is shorter than a `movz`/`movk` sequence.
+
 ## [v0.7.0] - 2026-12-08
 
 This release adds a validated Linux ARM64 ELF/AAPCS64 target, cuts compile-time
