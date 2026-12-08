@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.11.0] - 2026-12-08
+
+This release adds end-to-end cproc integration and the QBE compatibility work it
+exposed. QBE-Go now compiles real C output from cproc and passes cproc's golden
+QBE corpus on Linux AMD64 and Linux ARM64.
 
 ### Added
 
