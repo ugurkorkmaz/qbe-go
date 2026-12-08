@@ -938,9 +938,10 @@ QBE=/opt/homebrew/bin/qbe ./scripts/compare-qbe-runtime.sh
 ```
 
 The script compiles selected workloads with both backends, links them with
-`cc`, verifies that stdout and exit status match, and reports median execution
-times. It covers `queen`, `mandel`, `collatz`, variadic calls, TLS, and the
-large BF fixtures.
+`cc`, verifies that stdout and exit status match, and reports median
+child-process CPU times. It covers `queen`, `mandel`, `collatz`, variadic
+calls, TLS, and the large BF fixtures. Rows below 1 ms are startup-dominated
+and are excluded from the summary ratio.
 
 ---
 
@@ -1155,16 +1156,20 @@ QBE-Go is not a drop-in replacement for every QBE feature. It is a focused,
 independently implemented backend that follows QBE's IR design and validates
 itself against a substantial portion of the upstream test corpus.
 
-On the representative `arm64_apple` workloads, object `__TEXT` sizes now match
-or beat C QBE for many tests, including `mandel` (336 B vs 352 B), `strspn`
-(116 B both), `ldbits` (84 B both), `collatz` (200 B vs 236 B), and `load2`
-(80 B vs 188 B). The largest remaining sample gaps are now control-flow/shape
-differences: `queen` is 904 B vs 876 B and `spill1` is 324 B vs 296 B. Variadic
-code is also competitive: `vararg2` is 2556 B vs 2596 B.
+On the representative `arm64_apple` workloads, object `__TEXT` sizes match or
+beat C QBE on all 12 samples: `mandel` is 332 B vs 352 B, `collatz` 188 B vs
+236 B, `spill1` 256 B vs 296 B, `tls` 648 B vs 728 B, `load2` 80 B vs 188 B,
+and `vararg2` 2,236 B vs 2,596 B. `sum`, `strspn`, `ldbits`, and `queen` match
+or improve as well.
 
-On Linux ARM64, ELF `.text` sizes are similarly close: `load2` is 80 B vs
-188 B, `load3` is 112 B vs 148 B, and `vararg2` is 5,284 B vs 5,536 B. `tls`
-is 512 B vs 448 B because QBE-Go emits the ELF initial-exec sequence.
+On Linux ARM64, ELF `.text` sizes are smaller or equal except for `tls`
+(508 B vs 448 B, due to the initial-exec sequence). `load2` is 80 B vs 188 B,
+`load3` 112 B vs 148 B, and `vararg2` 4,796 B vs 5,536 B.
+
+CPU-time runtime comparisons are close on the stable workloads: `_bfmandel`
+runs at roughly 1.02× C QBE on Linux and 1.03× on macOS, while `mandel` is
+about 0.92× on Linux and 1.04× on macOS. Very short workloads are dominated by
+process startup.
 
 ---
 
