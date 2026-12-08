@@ -16,7 +16,7 @@ enough to use as a compiler-backend playground. The primary target is
 (`arm64`, AAPCS64) shares the same backend, optimizations, and register
 allocator and is validated by the same compile/assemble/runtime suite.
 
-> **Project status:** active prototype, latest release **v0.11.0**. ARM64 is
+> **Project status:** active prototype, latest release **v0.12.0**. ARM64 is
 > production-supported on macOS arm64 and Linux arm64; AMD64 is
 > production-supported on Linux x86_64. The ARM64 pipeline passes the upstream
 > corpus plus the `_gcm2` non-SSA stress case on both ARM64 hosts: **59
@@ -26,7 +26,8 @@ allocator and is validated by the same compile/assemble/runtime suite.
 > (**61 compile/assemble tests** and **58 opt-in runtime tests** on x86_64),
 > including PIE executables and startup-loaded shared libraries. Its 59-test
 > corpus text total is 13,015 B versus 13,248 B for C QBE 1.3, runtime is at
-> parity, and legacy BF compile work is down to roughly 2x C QBE.
+> parity, and legacy BF compile work is down to roughly 2x C QBE. The full
+> 39-test Hare suite passes on both ARM64 and AMD64.
 
 ---
 
@@ -80,7 +81,7 @@ approachable:
 
 | | |
 |---|---|
-| **Latest release** | v0.11.0 |
+| **Latest release** | v0.12.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64`, target name `arm64_apple` |
 | **Secondary target** | `linux/arm64`, target name `arm64` (ELF/AAPCS64) |
@@ -938,7 +939,7 @@ The CI workflow uploads `coverage.out` as an artifact.
 
 ### Releases
 
-The current release is **v0.11.0**. Tagging a commit with `v*` triggers
+The current release is **v0.12.0**. Tagging a commit with `v*` triggers
 `.github/workflows/release.yml`. The workflow builds versioned `darwin/arm64`,
 `linux/arm64`, and `linux/amd64` archives, generates a combined `SHA256SUMS`,
 and publishes the assets to the GitHub release. Release builds inject the tag

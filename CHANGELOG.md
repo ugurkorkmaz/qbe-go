@@ -2,7 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.12.0] - 2026-12-08
+
+This release completes the Hare frontend integration. QBE-Go now compiles the
+full harec runtime and passes all 39 tests in Hare's own test suite on Linux
+AMD64 and Linux ARM64. It also adds QBE 1.3 section, debug-directive, and
+sub-word ABI support, fixes several ABI, SSA, register-allocation, and AMD64
+code-generation issues, and reduces the 59-test corpus to 13,015 B on AMD64 and
+13,292 B on ARM64.
 
 ### Added
 
