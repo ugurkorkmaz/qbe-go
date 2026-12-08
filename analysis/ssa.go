@@ -248,10 +248,12 @@ func rename(f *ir.Function) {
 			}
 			for _, p := range s.Phis {
 				origTid := newToOld[p.To.Val]
+				arg := ir.Undef
 				if len(stacks[origTid]) > 0 {
-					p.Args = append(p.Args, stacks[origTid][len(stacks[origTid])-1])
-					p.Blks = append(p.Blks, b)
+					arg = stacks[origTid][len(stacks[origTid])-1]
 				}
+				p.Args = append(p.Args, arg)
+				p.Blks = append(p.Blks, b)
 			}
 		}
 
@@ -375,10 +377,14 @@ func renameFor(f *ir.Function, selected map[uint32]bool) {
 				if mapped, ok := newToOld[old]; ok {
 					old = mapped
 				}
-				if !selected[old] || len(stacks[old]) == 0 {
+				if !selected[old] {
 					continue
 				}
-				p.Args = append(p.Args, stacks[old][len(stacks[old])-1])
+				arg := ir.Undef
+				if len(stacks[old]) > 0 {
+					arg = stacks[old][len(stacks[old])-1]
+				}
+				p.Args = append(p.Args, arg)
 				p.Blks = append(p.Blks, b)
 			}
 		}

@@ -25,7 +25,7 @@ allocator and is validated by the same compile/assemble/runtime suite.
 > target passes all 59 corpus tests plus the `dark` and `_chacha20` cases
 > (**61 compile/assemble tests** and **58 opt-in runtime tests** on x86_64),
 > including PIE executables and startup-loaded shared libraries. Its 59-test
-> corpus text total is 13,307 B versus 13,248 B for C QBE 1.3, runtime is at
+> corpus text total is 13,015 B versus 13,248 B for C QBE 1.3, runtime is at
 > parity, and legacy BF compile work is down to roughly 2x C QBE.
 
 ---
@@ -823,17 +823,23 @@ calls.
 
 ### Hare integration
 
-`test/harec/` uses the real Hare compiler frontend. `harec` emits QBE IL for a
-small Hare program containing functions, loops, and sub-word return types;
-QBE-Go compiles it, a C driver links against it, and the result runs.
+`test/harec/` uses the real Hare compiler frontend. `harec` emits QBE IL for
+functions, loops, globals, and sub-word return types; QBE-Go compiles it, a C
+driver links against it, and the result runs.
 
 ```sh
 HAREC=/path/to/harec/.bin/harec go test -count=1 ./test/harec -v
 ```
 
-CI builds a pinned harec revision on Linux AMD64 and Linux ARM64. QBE 1.3
-section linkage, debug directives, and sub-word ABI classes are covered by this
-integration.
+The complete Hare test suite is also runnable against the QBE-Go CLI:
+
+```sh
+go build -o /tmp/qbe-go ./cmd/qbe-go
+make -C /path/to/harec check QBE=/tmp/qbe-go
+```
+
+CI builds a pinned harec revision and runs both the focused integration test and
+the full 39-test Hare suite on Linux AMD64 and Linux ARM64.
 
 ### Semantic, differential, and pressure tests
 
@@ -947,11 +953,11 @@ pull request and all five checks before merge:
 - **macOS arm64:** formatting check, `go vet`, the full compile/assemble suite,
   a benchmark smoke run, and the opt-in runtime suites.
 - **Linux build:** `go vet`, the platform-independent suite, AMD64 compile/
-  assemble tests, cproc and harec integrations, and the opt-in upstream runtime
-  corpus on x86_64.
+  assemble tests, cproc integration, and the full Hare suite, plus the opt-in
+  upstream runtime corpus on x86_64.
 - **Linux arm64:** the upstream corpus plus semantic, differential, ABI,
-  regalloc, frontend, cproc and harec integrations, and runtime suites on
-  native ARM64 hardware.
+  regalloc, frontend, cproc integration, the full Hare suite, and runtime suites
+  on native ARM64 hardware.
 - **Fuzz smoke:** short parser and pipeline fuzzing runs against both Mach-O
   and ELF emission.
 - **Coverage:** generates and uploads the coverage profile.

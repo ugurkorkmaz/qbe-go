@@ -175,6 +175,9 @@ func (t *ARM64Target) emitInsDirect(ins ir.Instruction, f *ir.Function) {
 func (t *ARM64Target) emitCopy(ins ir.Instruction, f *ir.Function) {
 	dst := t.formatRef(ins.To, ins.Cls, f)
 	src := ins.Arg[0]
+	if src.Kind == ir.RUndef {
+		return
+	}
 
 	if src.Kind == ir.RSym {
 		t.emitSymAddr(dst, t.formatRef(src, ins.Cls, f))

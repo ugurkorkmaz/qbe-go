@@ -190,7 +190,21 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 		return err
 	}
 	debugStage(opts, "ABI lowering", f)
-	codegen.NewRegAllocator(f, target).Allocate()
+	// ABI lowering can materialize parameter copies whose values are never
+	// used. Remove them before register allocation so they cannot clobber
+	// live argument registers.
+	opt.DCE(f)
+	debugStage(opts, "post-ABI DCE", f)
+	for attempt := 0; ; attempt++ {
+		ok, spill := codegen.NewRegAllocator(f, target).TryAllocate()
+		if ok {
+			break
+		}
+		if len(spill) == 0 || attempt >= 31 {
+			return fmt.Errorf("register allocation failed for %s", f.Name)
+		}
+		codegen.SpillAdditional(f, target, spill)
+	}
 	if err := verify("register allocation", f, false, opts); err != nil {
 		return err
 	}

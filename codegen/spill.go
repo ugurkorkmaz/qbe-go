@@ -503,3 +503,40 @@ func limit(f *ir.Function, live, mask util.BitSet, k int) {
 		f.Temps[t].Slot = 0
 	}
 }
+
+// SpillAdditional forces the selected temporaries into fresh frame slots
+// without disturbing the frame layout already established by ABI lowering.
+// It is the fallback path after register allocation fails: rewriting all
+// allocations again can overwrite aggregate-return and vararg frame areas.
+func SpillAdditional(f *ir.Function, target arch.Target, forced []uint32) {
+	if len(forced) == 0 {
+		return
+	}
+	regs := target.Registers()
+	base := f.FrameSize
+	if base%8 != 0 {
+		base = (base + 7) &^ 7
+	}
+	slot := base / 8
+	added := 0
+	for _, t := range forced {
+		if int(t) >= len(f.Temps) || f.Temps[t].Slot != -1 {
+			continue
+		}
+		f.Temps[t].Slot = slot + added
+		added++
+	}
+	if added == 0 {
+		return
+	}
+	f.FrameSize = base + added*8
+	gprCache := regs.GPRSpillLimit / 4
+	if gprCache < 1 {
+		gprCache = 1
+	}
+	fprCache := regs.FPRSpillLimit / 4
+	if fprCache < 1 {
+		fprCache = 1
+	}
+	rewriteSpills(f, gprCache, fprCache)
+}

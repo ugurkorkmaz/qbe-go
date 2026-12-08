@@ -165,10 +165,15 @@ func verify(f *ir.Function, ssa, structural bool) error {
 					return fmt.Errorf("@%s phi %%%d has %d arguments for %d predecessors",
 						b.Name, p.To.Val, len(p.Args), len(p.Blks))
 				}
+				if b.Pred != nil && len(p.Blks) != len(b.Pred) {
+					return fmt.Errorf("@%s phi %%%d has %d predecessor entries for %d predecessors",
+						b.Name, p.To.Val, len(p.Blks), len(b.Pred))
+				}
 			}
 			if p == nil {
 				continue
 			}
+			seen := make(map[*ir.Block]bool, len(p.Blks))
 			for i, pred := range p.Blks {
 				if structural {
 					if pred == nil || !hasBlock(pred) {
@@ -178,6 +183,11 @@ func verify(f *ir.Function, ssa, structural bool) error {
 						return fmt.Errorf("@%s phi %%%d predecessor @%s does not branch to @%s",
 							b.Name, p.To.Val, pred.Name, b.Name)
 					}
+					if seen[pred] {
+						return fmt.Errorf("@%s phi %%%d lists predecessor @%s more than once",
+							b.Name, p.To.Val, pred.Name)
+					}
+					seen[pred] = true
 					if err := verifyRef(f, p.Args[i], b, "phi argument"); err != nil {
 						return err
 					}

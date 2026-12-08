@@ -10,7 +10,27 @@ All notable changes to this project will be documented in this file.
   `dbgfile`, `dbgloc`, and signed/unsigned sub-word ABI classes.
 - `test/harec`: opt-in Hare integration suite. It compiles real Hare source
   with harec, runs the QBE through QBE-Go, links a C driver, and executes the
-  result. CI builds pinned harec on Linux AMD64 and ARM64.
+  result. CI builds pinned harec and runs the full 39-test Hare suite on Linux
+  AMD64 and ARM64. Both architectures pass all 39 tests.
+- Register allocation now retries with targeted additional spills when graph
+  coloring cannot cover a physical-register clique.
+
+### Fixed
+
+- ABI lowering removes dead parameter copies before register allocation, so an
+  unused aggregate parameter cannot clobber a live argument register.
+- Functions with incoming stack arguments keep a frame base even when they have
+  no other frame traffic.
+- AMD64 `extuw` results, variable shift counts, and constant-index folded
+  addresses no longer emit invalid register-width combinations.
+- SSA construction fills a phi argument for every predecessor, and verification
+  rejects incomplete or duplicate phi predecessor lists.
+- DCE refreshes liveness before deciding that a definition is dead.
+
+### Changed
+
+- Post-ABI dead-code cleanup and the AMD64 fixes reduce the 59-test corpus text
+  total to 13,015 B on AMD64 and 13,292 B on ARM64.
 
 ## [v0.11.0] - 2026-12-08
 
