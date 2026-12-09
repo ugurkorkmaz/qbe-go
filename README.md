@@ -23,14 +23,16 @@ no hidden code generator.
 Use it as a standalone compiler, embed it as a library, or read it end-to-end to
 see how a real backend fits together.
 
-> **Status: v0.15.0, pre-1.0.** macOS ARM64 is the primary target; Linux ARM64
+> **Status: v0.16.0, pre-1.0.** macOS ARM64 is the primary target; Linux ARM64
 > and Linux AMD64 are supported and CI-tested. QBE-Go passes the 59-test
 > upstream-derived corpus on ARM64, 61 tests on AMD64, cproc's C integration
 > suite, and all 39 tests in Hare's own test suite. Runtime performance is at
 > parity with C QBE on representative workloads. The public API may still
 > evolve before v1.0.
 
-**Jump to:** [Quick start](#quick-start) · [Targets](#targets) · [Performance](#performance) · [Library use](#use-as-a-library) · [Documentation](#documentation)
+**Try it in the browser:** [QBE-Go Playground](https://ugurkorkmaz.github.io/qbe-go/)
+
+**Jump to:** [Quick start](#quick-start) · [Playground](#browser-playground) · [Targets](#targets) · [Performance](#performance) · [Library use](#use-as-a-library) · [Documentation](#documentation)
 
 ---
 
@@ -150,6 +152,19 @@ runs it:
 Hello from QBE-Go!
 ```
 
+### Browser playground
+
+The same compiler also runs in the browser through WebAssembly:
+
+```sh
+go run ./cmd/qbe-dev playground -serve
+```
+
+Open <http://127.0.0.1:8080/>, edit QBE IR, and inspect the generated assembly.
+The playground builds `web/qbe-playground.wasm` and copies the matching
+`wasm_exec.js` from the active Go toolchain. See [`web/README.md`](web/README.md)
+for build and deployment details.
+
 ### Run the tests
 
 ```sh
@@ -169,7 +184,7 @@ go test ./bench -bench . -benchmem
 
 | | |
 |---|---|
-| **Latest release** | v0.15.0 |
+| **Latest release** | v0.16.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64` (`arm64_apple`) |
 | **Other targets** | `linux/arm64` (`arm64`), `linux/amd64` (`amd64`) |
@@ -424,6 +439,7 @@ known exclusions, and roadmap.
 | [`docs/library.md`](docs/library.md) | Embedding QBE-Go and building IR with the builder |
 | [`docs/compatibility.md`](docs/compatibility.md) | Supported QBE subset, exclusions, C QBE comparison, FAQ |
 | [`docs/stability.md`](docs/stability.md) | Public API, semver policy, target support, v1.0 criteria |
+| [`web/README.md`](web/README.md) | Browser playground build, local server, and GitHub Pages deployment |
 
 ## Development
 
