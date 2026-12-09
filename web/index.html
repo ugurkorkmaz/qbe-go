@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QBE-Go Playground</title>
+  <meta name="description" content="Compile QBE SSA IR to ARM64 and AMD64 assembly entirely in your browser with QBE-Go.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Cpath d='M18 18h28v8H26v6h16v8H26v6h20v8H18z' fill='%235eead4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="https://github.com/ugurkorkmaz/qbe-go" target="_blank" rel="noreferrer">
+      <span class="brand-mark">QBE<span>-Go</span></span>
+      <span class="brand-tag">playground</span>
+    </a>
+    <nav class="topnav" aria-label="Project links">
+      <a href="https://github.com/ugurkorkmaz/qbe-go#why-qbe-go" target="_blank" rel="noreferrer">What is QBE?</a>
+      <a href="https://github.com/ugurkorkmaz/qbe-go" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main class="shell">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">QBE IR → native assembly</p>
+        <h1>Compile QBE in your browser.</h1>
+        <p class="lede">
+          QBE-Go is a pure-Go implementation of the QBE compiler backend.
+          This playground runs the full pipeline locally in WebAssembly:
+          no server, no uploads, no CGO.
+        </p>
+      </div>
+      <div class="hero-meta" aria-label="Features">
+        <span class="pill">WebAssembly</span>
+        <span class="pill">Pure Go</span>
+        <span class="pill">Open source</span>
+      </div>
+    </section>
+
+    <section class="controls" aria-label="Compiler options">
+      <div class="control">
+        <label for="target">Target</label>
+        <select id="target">
+          <option value="arm64_apple">macOS ARM64</option>
+          <option value="arm64">Linux ARM64</option>
+          <option value="amd64">Linux AMD64</option>
+        </select>
+      </div>
+      <div class="control">
+        <label for="optimize">Optimization</label>
+        <select id="optimize">
+          <option value="1">-O1 (default)</option>
+          <option value="0">-O0</option>
+        </select>
+      </div>
+      <label class="check">
+        <input type="checkbox" id="debug">
+        <span>Debug lines (-g)</span>
+      </label>
+      <div class="spacer"></div>
+      <button class="primary" id="compile" type="button" disabled>
+        <span class="button-label">Compile</span>
+        <kbd>⌘↵</kbd>
+      </button>
+    </section>
+
+    <div id="status" class="status" role="status" aria-live="polite">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="status-text">Loading compiler…</span>
+    </div>
+
+    <div id="error" class="error hidden" role="alert">
+      <span class="error-mark" aria-hidden="true">!</span>
+      <pre id="error-text"></pre>
+      <button id="error-close" class="error-close" type="button" aria-label="Dismiss error">×</button>
+    </div>
+
+    <section class="workbench">
+      <article class="pane">
+        <header class="pane-head">
+          <div class="pane-title"><span class="file-dot input" aria-hidden="true"></span>input.ssa</div>
+          <div class="pane-tools">
+            <label class="example-label" for="example">Example</label>
+            <select id="example">
+              <option value="add">add</option>
+              <option value="hello">hello</option>
+              <option value="loop">loop</option>
+              <option value="custom">custom</option>
+            </select>
+          </div>
+        </header>
+        <div class="editor">
+          <pre id="gutter" class="gutter" aria-hidden="true">1</pre>
+          <textarea id="source" spellcheck="false" wrap="off" aria-label="QBE source code"></textarea>
+        </div>
+      </article>
+
+      <article class="pane">
+        <header class="pane-head">
+          <div class="pane-title"><span class="file-dot file-dot-output" aria-hidden="true"></span>output.s</div>
+          <div class="pane-tools">
+            <button id="copy" class="ghost" type="button" disabled>Copy</button>
+            <button id="download" class="ghost" type="button" disabled>Download</button>
+          </div>
+        </header>
+        <pre id="output" class="output" aria-live="polite"><code id="assembly"></code></pre>
+      </article>
+    </section>
+
+    <section class="notes">
+      <p>
+        <strong>Tip:</strong> edit the IR and press <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd>.
+        The compiler is <span id="version">loading…</span>.
+      </p>
+      <p>
+        QBE is the small SSA backend used by
+        <a href="https://github.com/michaelforney/cproc" target="_blank" rel="noreferrer">cproc</a>
+        and <a href="https://harelang.org/" target="_blank" rel="noreferrer">Hare</a>.
+        QBE-Go is <strong>not</strong> a Go compiler; it compiles QBE IR and is written in Go.
+      </p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Compiled locally with WebAssembly. Nothing leaves your browser.</span>
+    <a href="https://github.com/ugurkorkmaz/qbe-go" target="_blank" rel="noreferrer">Source</a>
+  </footer>
+
+  <script src="wasm_exec.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

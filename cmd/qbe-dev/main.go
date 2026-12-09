@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/ugurkorkmaz/qbe-go/internal/devtool"
 )
@@ -24,6 +25,8 @@ func main() {
 		err = runBench(os.Args[2:])
 	case "example", "demo":
 		err = runExample(os.Args[2:])
+	case "playground":
+		err = runPlayground(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 		return
@@ -51,6 +54,7 @@ commands:
               bench budget    performance ceilings vs C QBE
               bench all       run all comparisons
   example   Build and run examples/hello.ssa
+  playground Build the browser WASM playground; -serve starts a local server
 
 Run "qbe-dev <command> -h" for command-specific flags.
 `)
@@ -228,4 +232,31 @@ func runExample(args []string) error {
 	}
 	defer cfg.Close()
 	return devtool.RunExample(cfg)
+}
+
+func runPlayground(args []string) error {
+	fs := flag.NewFlagSet("playground", flag.ExitOnError)
+	root := fs.String("root", ".", "repository root")
+	out := fs.String("out", "web", "playground output directory")
+	serve := fs.Bool("serve", false, "serve the built playground over HTTP")
+	addr := fs.String("addr", "127.0.0.1:8080", "listen address for -serve")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	repo, err := devtool.FindRoot(*root)
+	if err != nil {
+		return err
+	}
+	if err := devtool.BuildPlayground(repo, *out, devtool.PlaygroundVersion(repo)); err != nil {
+		return err
+	}
+	if !*serve {
+		fmt.Println("serve it with: go run ./cmd/qbe-dev playground -serve")
+		return nil
+	}
+	dir := *out
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(repo, dir)
+	}
+	return devtool.ServePlayground(dir, *addr)
 }
