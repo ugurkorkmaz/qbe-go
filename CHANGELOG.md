@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.16.0] - 2026-12-09
+
+This minor release adds a browser playground that runs the QBE-Go compiler
+locally as WebAssembly. It also adds the playground build and smoke-test hooks
+to CI and a GitHub Pages deployment workflow.
+
+### Added
+
+- Browser WebAssembly playground under `web/`, with target selection,
+  optimization/debug toggles, QBE examples, copy/download, and a local
+  `qbe-dev playground -serve` workflow.
+- GitHub Pages deployment workflow for the playground.
+
 ## [v0.15.0] - 2026-12-09
 
 This minor release completes the public API audit for v1.0. Every export in the
