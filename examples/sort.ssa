@@ -1,0 +1,94 @@
+# Bubble sort over a global word array.
+#
+# The array is just memory plus pointer arithmetic: the index is widened to
+# long, scaled by 4, and added to the base address. Nested phi-driven loops
+# walk the array and swap adjacent out-of-order pairs.
+#
+# Compile and run:
+#   go run ./cmd/qbe-go -t arm64_apple -o sort.s examples/sort.ssa
+#   cc sort.s -o sort && ./sort
+# Expected output: 0 1 2 3 4 5 6 7 8 9
+
+data $arr = { w 5, w 3, w 9, w 1, w 4, w 8, w 2, w 7, w 6, w 0 }
+data $len = { w 10 }
+data $num = { b "%d ", b 0 }
+data $nl = { b "\n", b 0 }
+
+# Sort the n words at %a in ascending order.
+function $bubble_sort(l %a, w %n) {
+@start
+	jmp @outer
+
+@outer
+	%i =w phi @start 0, @next_i %i1
+	%lim =w sub %n, 1
+	%done =w cslew %lim, %i
+	jnz %done, @done, @inner
+
+@inner
+	%j =w phi @outer 0, @advance %j1
+	%rem =w sub %lim, %i
+	%go =w csltw %j, %rem
+	jnz %go, @body, @next_i
+
+@body
+	%jo =l extsw %j
+	%off =l mul %jo, 4
+	%p =l add %a, %off
+	%p4 =l add %p, 4
+	%x =w loadw %p
+	%y =w loadw %p4
+	%gt =w csgtw %x, %y
+	jnz %gt, @swap, @advance
+
+@swap
+	storew %y, %p
+	storew %x, %p4
+	jmp @advance
+
+@advance
+	%j1 =w add %j, 1
+	jmp @inner
+
+@next_i
+	%i1 =w add %i, 1
+	jmp @outer
+
+@done
+	ret
+}
+
+# Print the n words at %a separated by spaces.
+function $print_array(l %a, w %n) {
+@start
+	jmp @loop
+
+@loop
+	%i =w phi @start 0, @advance %i1
+	%go =w csltw %i, %n
+	jnz %go, @body, @done
+
+@body
+	%io =l extsw %i
+	%off =l mul %io, 4
+	%p =l add %a, %off
+	%v =w loadw %p
+	%ignored =w call $printf(l $num, ..., w %v)
+	jmp @advance
+
+@advance
+	%i1 =w add %i, 1
+	jmp @loop
+
+@done
+	ret
+}
+
+export function w $main() {
+@start
+	%n =w loadw $len
+	call $bubble_sort(l $arr, w %n)
+	call $print_array(l $arr, w %n)
+	%ignored =w call $printf(l $nl)
+	ret 0
+}

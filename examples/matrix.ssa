@@ -1,0 +1,156 @@
+# 2x2 double matrix multiply, C = A * B.
+#
+# Matrices live on the stack (alloc16) and are indexed by hand:
+# element [i][j] is at base + (i*n + j)*8. The multiplication uses three
+# nested phi-driven loops, the innermost accumulating a double sum.
+#
+#   A = [1 2]   B = [5 6]   C = A*B = [19 22]
+#       [3 4]       [7 8]             [43 50]
+#
+# Compile and run:
+#   go run ./cmd/qbe-go -t arm64_apple -o matrix.s examples/matrix.ssa
+#   cc matrix.s -o matrix && ./matrix
+# Expected output:
+#   19.0  22.0
+#   43.0  50.0
+
+data $num = { b "%6.1f", b 0 }
+data $nl = { b "\n", b 0 }
+
+# C[i][j] = sum_k A[i][k] * B[k][j], with all matrices n x n doubles.
+function $matmul(l %a, l %b, l %c, w %n) {
+@start
+	jmp @i_loop
+
+@i_loop
+	%i =w phi @start 0, @i_next %i1
+	%idone =w cslew %n, %i
+	jnz %idone, @done, @j_loop
+
+@j_loop
+	%j =w phi @i_loop 0, @j_next %j1
+	%jdone =w cslew %n, %j
+	jnz %jdone, @i_next, @k_loop
+
+@k_loop
+	%k =w phi @j_loop 0, @k_next %k1
+	%sum =d phi @j_loop d_0.0, @k_next %sum1
+	%kdone =w cslew %n, %k
+	jnz %kdone, @store, @mul
+
+@mul
+	# A[i][k]
+	%row =w mul %i, %n
+	%ia =w add %row, %k
+	%iaa =l extsw %ia
+	%offa =l mul %iaa, 8
+	%pa =l add %a, %offa
+	%av =d loadd %pa
+
+	# B[k][j]
+	%rowb =w mul %k, %n
+	%ib =w add %rowb, %j
+	%ibb =l extsw %ib
+	%offb =l mul %ibb, 8
+	%pb =l add %b, %offb
+	%bval =d loadd %pb
+
+	%prod =d mul %av, %bval
+	%sum1 =d add %sum, %prod
+	jmp @k_next
+
+@k_next
+	%k1 =w add %k, 1
+	jmp @k_loop
+
+@store
+	# C[i][j] = sum
+	%rowc =w mul %i, %n
+	%ic =w add %rowc, %j
+	%icc =l extsw %ic
+	%offc =l mul %icc, 8
+	%pc =l add %c, %offc
+	stored %sum, %pc
+	jmp @j_next
+
+@j_next
+	%j1 =w add %j, 1
+	jmp @j_loop
+
+@i_next
+	%i1 =w add %i, 1
+	jmp @i_loop
+
+@done
+	ret
+}
+
+# Print an n x n double matrix, one row per line.
+function $print_matrix(l %m, w %n) {
+@start
+	jmp @i_loop
+
+@i_loop
+	%i =w phi @start 0, @i_next %i1
+	%idone =w cslew %n, %i
+	jnz %idone, @done, @j_loop
+
+@j_loop
+	%j =w phi @i_loop 0, @j_next %j1
+	%jdone =w cslew %n, %j
+	jnz %jdone, @row_done, @print
+
+@print
+	%row =w mul %i, %n
+	%idx =w add %row, %j
+	%idxo =l extsw %idx
+	%off =l mul %idxo, 8
+	%p =l add %m, %off
+	%v =d loadd %p
+	%ignored =w call $printf(l $num, ..., d %v)
+	jmp @j_next
+
+@j_next
+	%j1 =w add %j, 1
+	jmp @j_loop
+
+@row_done
+	%ignored2 =w call $printf(l $nl)
+	jmp @i_next
+
+@i_next
+	%i1 =w add %i, 1
+	jmp @i_loop
+
+@done
+	ret
+}
+
+export function w $main() {
+@start
+	%a =l alloc16 32
+	%b =l alloc16 32
+	%c =l alloc16 32
+
+	# A = [1 2; 3 4]
+	stored d_1.0, %a
+	%a8 =l add %a, 8
+	stored d_2.0, %a8
+	%a16 =l add %a, 16
+	stored d_3.0, %a16
+	%a24 =l add %a, 24
+	stored d_4.0, %a24
+
+	# B = [5 6; 7 8]
+	stored d_5.0, %b
+	%b8 =l add %b, 8
+	stored d_6.0, %b8
+	%b16 =l add %b, 16
+	stored d_7.0, %b16
+	%b24 =l add %b, 24
+	stored d_8.0, %b24
+
+	call $matmul(l %a, l %b, l %c, w 2)
+	call $print_matrix(l %c, w 2)
+	ret 0
+}

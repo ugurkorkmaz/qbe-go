@@ -1,0 +1,327 @@
+# bfc.ssa - a Brainfuck -> QBE compiler written in QBE SSA.
+#
+# It reads a Brainfuck source file, checks that its brackets are balanced,
+# then emits a QBE program to stdout. The generated program keeps the tape
+# pointer in the global $dp and uses libc's calloc/putchar/getchar.
+#
+# The compiler keeps its own mutable state in globals so that every temporary
+# it defines is still single-assignment:
+#
+#   $tid    next unique temporary id
+#   $depth  current bracket nesting depth
+#   $lbl    next unique loop label id
+#   $sp     loop label stack depth (up to 1024 nested loops)
+#
+# Compile and use:
+#   go run ./cmd/qbe-go -t arm64_apple -o bfc.s examples/bfc.ssa
+#   cc bfc.s -o bfc
+#   ./bfc hello.bf > hello.s
+#   go run ./cmd/qbe-go -t arm64_apple -o hello.s hello.s
+#   cc hello.s -o hello && ./hello
+
+data $mode = { b "r", b 0 }
+data $usage = { b "usage: bfc <file.bf>\n", b 0 }
+data $open_fail = { b "bfc: cannot open %s\n", b 0 }
+data $unbalanced = { b "bfc: unbalanced brackets\n", b 0 }
+
+# Compiler state.
+data $tid = { w 0 }
+data $depth = { w 0 }
+data $lbl = { w 0 }
+data $sp = { w 0 }
+data $stackp = { l 0 }
+
+# Format strings for the code we emit. "%%t" prints a literal "%t".
+data $f_lddp = { b "\t%%t%d =l loadl $dp\n", b 0 }
+data $f_ldsb = { b "\t%%t%d =w loadsb %%t%d\n", b 0 }
+data $f_add = { b "\t%%t%d =w add %%t%d, %d\n", b 0 }
+data $f_addl = { b "\t%%t%d =l add %%t%d, %d\n", b 0 }
+data $f_storeb = { b "\tstoreb %%t%d, %%t%d\n", b 0 }
+data $f_storel = { b "\tstorel %%t%d, $dp\n", b 0 }
+data $f_put = { b "\tcall $putchar(w %%t%d)\n", b 0 }
+data $f_get = { b "\t%%t%d =w call $getchar()\n", b 0 }
+data $f_jnz = { b "\tjnz %%t%d, @L%d, @Lend%d\n", b 0 }
+data $f_lbl = { b "@L%d\n", b 0 }
+data $f_lend = { b "@Lend%d\n", b 0 }
+
+data $pre = { b "export function w $main() {\n@start\n\t%%r0 =l call $calloc(l 30000, l 1)\n\tstorel %%r0, $dp\n", b 0 }
+data $post = { b "\tret 0\n}\n\ndata $dp = { l 0 }\n", b 0 }
+
+function w $next_id() {
+@start
+	%n =w loadw $tid
+	%n1 =w add %n, 1
+	storew %n1, $tid
+	ret %n
+}
+
+function w $next_depth() {
+@start
+	%n =w loadw $depth
+	%n1 =w add %n, 1
+	storew %n1, $depth
+	ret %n
+}
+
+function w $dec_depth() {
+@start
+	%n =w loadw $depth
+	%n1 =w sub %n, 1
+	storew %n1, $depth
+	ret %n
+}
+
+# Unique loop label ids, with a stack to match "]" to its "[".
+function w $next_lbl() {
+@start
+	%n =w loadw $lbl
+	%n1 =w add %n, 1
+	storew %n1, $lbl
+	ret %n
+}
+
+function w $push_lbl(w %k) {
+@start
+	%sp =w loadw $sp
+	%off =l extsw %sp
+	%off4 =l mul %off, 4
+	%base =l loadl $stackp
+	%addr =l add %base, %off4
+	storew %k, %addr
+	%sp1 =w add %sp, 1
+	storew %sp1, $sp
+	ret %k
+}
+
+function w $pop_lbl() {
+@start
+	%sp =w loadw $sp
+	%sp1 =w sub %sp, 1
+	storew %sp1, $sp
+	%off =l extsw %sp1
+	%off4 =l mul %off, 4
+	%base =l loadl $stackp
+	%addr =l add %base, %off4
+	%k =w loadw %addr
+	ret %k
+}
+
+# Emit: cell += delta
+function $emit_add(w %delta) {
+@start
+	%p =w call $next_id()
+	call $printf(l $f_lddp, ..., w %p)
+	%v =w call $next_id()
+	call $printf(l $f_ldsb, ..., w %v, w %p)
+	%n =w call $next_id()
+	call $printf(l $f_add, ..., w %n, w %v, w %delta)
+	call $printf(l $f_storeb, ..., w %n, w %p)
+	ret
+}
+
+# Emit: data pointer += delta
+function $emit_move(w %delta) {
+@start
+	%p =w call $next_id()
+	call $printf(l $f_lddp, ..., w %p)
+	%n =w call $next_id()
+	call $printf(l $f_addl, ..., w %n, w %p, w %delta)
+	call $printf(l $f_storel, ..., w %n)
+	ret
+}
+
+# Emit: putchar(*dp)
+function $emit_put() {
+@start
+	%p =w call $next_id()
+	call $printf(l $f_lddp, ..., w %p)
+	%v =w call $next_id()
+	call $printf(l $f_ldsb, ..., w %v, w %p)
+	call $printf(l $f_put, ..., w %v)
+	ret
+}
+
+# Emit: *dp = getchar()
+function $emit_get() {
+@start
+	%r =w call $next_id()
+	call $printf(l $f_get, ..., w %r)
+	%p =w call $next_id()
+	call $printf(l $f_lddp, ..., w %p)
+	call $printf(l $f_storeb, ..., w %r, w %p)
+	ret
+}
+
+# Emit the loop header for "[".
+function $emit_lbracket() {
+@start
+	%k =w call $next_lbl()
+	%pushed =w call $push_lbl(w %k)
+	%p =w call $next_id()
+	call $printf(l $f_lddp, ..., w %p)
+	%v =w call $next_id()
+	call $printf(l $f_ldsb, ..., w %v, w %p)
+	call $printf(l $f_jnz, ..., w %v, w %k, w %k)
+	call $printf(l $f_lbl, ..., w %k)
+	ret
+}
+
+# Emit the back edge and exit label for "]".
+function $emit_rbracket() {
+@start
+	%k =w call $pop_lbl()
+	%p =w call $next_id()
+	call $printf(l $f_lddp, ..., w %p)
+	%v =w call $next_id()
+	call $printf(l $f_ldsb, ..., w %v, w %p)
+	call $printf(l $f_jnz, ..., w %v, w %k, w %k)
+	call $printf(l $f_lend, ..., w %k)
+	ret
+}
+
+export function w $main(w %argc, l %argv) {
+@start
+	%stk =l call $calloc(l 4096, l 1)
+	storel %stk, $stackp
+	%few =w csltw %argc, 2
+	jnz %few, @usage, @open
+
+@usage
+	call $dprintf(w 2, l $usage)
+	ret 1
+
+@open
+	%argp =l add %argv, 8
+	%path =l loadl %argp
+	%f =l call $fopen(l %path, l $mode)
+	%bad =w ceql %f, 0
+	jnz %bad, @open_fail, @scan_start
+
+@open_fail
+	call $dprintf(w 2, l $open_fail, ..., l %path)
+	ret 1
+
+# First pass: validate bracket nesting before writing any output.
+@scan_start
+	storew 0, $depth
+	jmp @scan
+
+@scan
+	%c =w call $fgetc(l %f)
+	%eof =w ceqw %c, -1
+	jnz %eof, @scan_end, @scan_open_check
+
+@scan_open_check
+	%is_open =w ceqw %c, 91
+	jnz %is_open, @scan_open, @scan_close_check
+
+@scan_open
+	%n =w call $next_depth()
+	jmp @scan
+
+@scan_close_check
+	%is_close =w ceqw %c, 93
+	jnz %is_close, @scan_close, @scan
+
+@scan_close
+	%d =w loadw $depth
+	%zero =w cslew %d, 0
+	jnz %zero, @unbalanced, @scan_close_ok
+
+@scan_close_ok
+	%m =w call $dec_depth()
+	jmp @scan
+
+@scan_end
+	%d2 =w loadw $depth
+	%nz =w cnew %d2, 0
+	jnz %nz, @unbalanced, @rewind
+
+@unbalanced
+	call $dprintf(w 2, l $unbalanced)
+	ret 1
+
+# Second pass: rewind and emit the QBE program.
+@rewind
+	%seek =w call $fseek(l %f, l 0, w 0)
+	storew 0, $depth
+	storew 0, $tid
+	storew 0, $lbl
+	storew 0, $sp
+	call $printf(l $pre)
+	jmp @gen
+
+@gen
+	%c2 =w call $fgetc(l %f)
+	%eof2 =w ceqw %c2, -1
+	jnz %eof2, @gen_end, @gen_plus_check
+
+@gen_plus_check
+	%is_plus =w ceqw %c2, 43
+	jnz %is_plus, @gen_plus, @gen_minus_check
+
+@gen_plus
+	call $emit_add(w 1)
+	jmp @gen
+
+@gen_minus_check
+	%is_minus =w ceqw %c2, 45
+	jnz %is_minus, @gen_minus, @gen_gt_check
+
+@gen_minus
+	call $emit_add(w -1)
+	jmp @gen
+
+@gen_gt_check
+	%is_gt =w ceqw %c2, 62
+	jnz %is_gt, @gen_gt, @gen_lt_check
+
+@gen_gt
+	call $emit_move(w 1)
+	jmp @gen
+
+@gen_lt_check
+	%is_lt =w ceqw %c2, 60
+	jnz %is_lt, @gen_lt, @gen_dot_check
+
+@gen_lt
+	call $emit_move(w -1)
+	jmp @gen
+
+@gen_dot_check
+	%is_dot =w ceqw %c2, 46
+	jnz %is_dot, @gen_dot, @gen_comma_check
+
+@gen_dot
+	call $emit_put()
+	jmp @gen
+
+@gen_comma_check
+	%is_comma =w ceqw %c2, 44
+	jnz %is_comma, @gen_comma, @gen_open_check
+
+@gen_comma
+	call $emit_get()
+	jmp @gen
+
+@gen_open_check
+	%is_open2 =w ceqw %c2, 91
+	jnz %is_open2, @gen_open, @gen_close_check
+
+@gen_open
+	call $emit_lbracket()
+	jmp @gen
+
+@gen_close_check
+	%is_close2 =w ceqw %c2, 93
+	jnz %is_close2, @gen_close, @gen
+
+@gen_close
+	call $emit_rbracket()
+	jmp @gen
+
+@gen_end
+	call $printf(l $post)
+	%closed =w call $fclose(l %f)
+	ret 0
+}

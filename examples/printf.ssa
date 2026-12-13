@@ -1,0 +1,25 @@
+# Variadic calls with every scalar QBE type.
+#
+# printf's first argument is fixed (the format string); everything after
+# "..." is variadic. Each variadic argument carries its own QBE class:
+# w (int), l (long/pointer), d (double).
+#
+# Compile and run:
+#   go run ./cmd/qbe-go -t arm64_apple -o printf.s examples/printf.ssa
+#   cc printf.s -o printf && ./printf
+# Expected output:
+#   int=42 long=1234567890123 double=1.50 str=QBE-Go
+
+export function w $main() {
+@start
+	# A single-precision value widened to double for C's %f.
+	%half =s copy s_1.5
+	%wide =d exts %half
+
+	%msg =l copy $greeting
+	%ignored =w call $printf(l $fmt, ..., w 42, l 1234567890123, d %wide, l %msg)
+	ret 0
+}
+
+data $fmt = { b "int=%d long=%ld double=%.2f str=%s\n", b 0 }
+data $greeting = { b "QBE-Go", b 0 }
