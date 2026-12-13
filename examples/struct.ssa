@@ -1,0 +1,57 @@
+# Structs by value: building, passing, and returning aggregates.
+#
+# :point is two words (8 bytes). A :point argument is passed by value, so the
+# callee receives a pointer to its own copy; an aggregate return is lowered
+# through a hidden result pointer, which the caller reads with loadw.
+#
+# Compile and run:
+#   go run ./cmd/qbe-go -t arm64_apple -o struct.s examples/struct.ssa
+#   cc struct.s -o struct && ./struct
+# Expected output:
+#   sum(3, 4)   = 7
+#   make_point  = (10, 20)
+
+type :point = { w, w }
+
+data $fmt_sum = { b "sum(3, 4)   = %d\n", b 0 }
+data $fmt_ret = { b "make_point  = (%d, %d)\n", b 0 }
+
+# Allocate an 8-byte point on the stack and store x and y into it.
+function :point $make_point(w %x, w %y) {
+@start
+	%p =l alloc4 8
+	storew %x, %p
+	%p4 =l add %p, 4
+	storew %y, %p4
+	ret %p
+}
+
+# Receive a :point by value and add its fields.
+function w $point_sum(:point %p) {
+@start
+	%x =w loadw %p
+	%p4 =l add %p, 4
+	%y =w loadw %p4
+	%s =w add %x, %y
+	ret %s
+}
+
+export function w $main() {
+@start
+	# p = {3, 4}, built in local storage.
+	%p =l alloc4 8
+	storew 3, %p
+	%p4 =l add %p, 4
+	storew 4, %p4
+
+	%sum =w call $point_sum(:point %p)
+	%ignored =w call $printf(l $fmt_sum, ..., w %sum)
+
+	# Aggregate result: %q points at the returned copy.
+	%q =:point call $make_point(w 10, w 20)
+	%qx =w loadw %q
+	%q4 =l add %q, 4
+	%qy =w loadw %q4
+	%ignored2 =w call $printf(l $fmt_ret, ..., w %qx, w %qy)
+	ret 0
+}

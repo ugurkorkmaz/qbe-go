@@ -1,0 +1,124 @@
+# Print a text a given number of times, one line each.
+#
+# Usage:
+#   repeat <text> <count>
+#
+# Inside <text>:
+#   ?i  current zero-based index
+#   ?n  current one-based number
+# Everything else, including '%' and a lone '?', is printed literally.
+#
+# Compile and run:
+#   go run ./cmd/qbe-go -t arm64_apple -o repeat.s examples/repeat.ssa
+#   cc repeat.s -o repeat
+#   ./repeat "Satır ?n (index ?i)" 3
+# Expected output:
+#   Satır 1 (index 0)
+#   Satır 2 (index 1)
+#   Satır 3 (index 2)
+
+data $fmt_i = { b "%d", b 0 }
+data $usage = { b "usage: repeat <text> <count>\n", b 0 }
+data $badcount = { b "repeat: count must be non-negative\n", b 0 }
+
+# Write one line of %text, replacing ?i with %i and ?n with %i+1.
+function $print_line(l %text, w %i) {
+@start
+	jmp @loop
+
+@loop
+	%p =w phi @start 0, @advance %pn
+	%off =l extsw %p
+	%addr =l add %text, %off
+	%c =w loadsb %addr
+	%end =w ceqw %c, 0
+	jnz %end, @eol, @check
+
+@check
+	%isq =w ceqw %c, 63
+	jnz %isq, @maybe, @put
+
+@maybe
+	%nx =w add %p, 1
+	%off2 =l extsw %nx
+	%addr2 =l add %text, %off2
+	%c2 =w loadsb %addr2
+	%isi =w ceqw %c2, 105
+	jnz %isi, @emit_index, @check_n
+
+@check_n
+	%isn =w ceqw %c2, 110
+	jnz %isn, @emit_number, @put_q
+
+@emit_index
+	%ignored =w call $printf(l $fmt_i, ..., w %i)
+	%pi =w add %p, 2
+	jmp @advance
+
+@emit_number
+	%i1 =w add %i, 1
+	%ignored2 =w call $printf(l $fmt_i, ..., w %i1)
+	%pn2 =w add %p, 2
+	jmp @advance
+
+@put_q
+	%ignored3 =w call $putchar(w 63)
+	%pq =w add %p, 1
+	jmp @advance
+
+@put
+	%ignored4 =w call $putchar(w %c)
+	%pp =w add %p, 1
+	jmp @advance
+
+@advance
+	%pn =w phi @emit_index %pi, @emit_number %pn2, @put_q %pq, @put %pp
+	jmp @loop
+
+@eol
+	%ignored5 =w call $putchar(w 10)
+	ret
+}
+
+export function w $main(w %argc, l %argv) {
+@start
+	%few =w csltw %argc, 3
+	jnz %few, @usage, @parse
+
+@usage
+	call $dprintf(w 2, l $usage)
+	ret 1
+
+@parse
+	# argv[1] is the text, argv[2] is the count.
+	%textp =l add %argv, 8
+	%text =l loadl %textp
+	%countp =l add %argv, 16
+	%counts =l loadl %countp
+	%count =w call $atoi(l %counts)
+	%neg =w csltw %count, 0
+	jnz %neg, @badcount, @loop_start
+
+@badcount
+	call $dprintf(w 2, l $badcount)
+	ret 1
+
+@loop_start
+	jmp @loop
+
+@loop
+	%i =w phi @loop_start 0, @next %i1
+	%done =w cslew %count, %i
+	jnz %done, @done, @body
+
+@body
+	call $print_line(l %text, w %i)
+	jmp @next
+
+@next
+	%i1 =w add %i, 1
+	jmp @loop
+
+@done
+	ret 0
+}

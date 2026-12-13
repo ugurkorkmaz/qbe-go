@@ -1,0 +1,153 @@
+# Levenshtein edit distance, implemented in QBE SSA.
+#
+# The distance is the minimum number of single-character insertions,
+# deletions, and substitutions needed to transform one byte string into
+# another. The implementation fills a row-major dynamic-programming table
+# allocated on the stack, so it works for arbitrary short ASCII strings.
+#
+# Compile and run:
+#   go run ./cmd/qbe-go -t arm64_apple -o levenshtein.s examples/levenshtein.ssa
+#   cc levenshtein.s -o levenshtein && ./levenshtein
+# Expected distances: kitten/sitting=3, flaw/lawn=2, empty/abc=3, same/same=0.
+
+# Return min(%a, %b).
+function w $min(w %a, w %b) {
+@start
+	%lt =w csltw %a, %b
+	jnz %lt, @a, @b
+@a
+	ret %a
+@b
+	ret %b
+}
+
+# Compute the edit distance between %a[0:%alen] and %b[0:%blen].
+function w $distance(l %a, w %alen, l %b, w %blen) {
+@start
+	%rows =w add %alen, 1
+	%cols =w add %blen, 1
+	%cells =w mul %rows, %cols
+	%bytes =w mul %cells, 4
+	%table =l alloc4 %bytes
+	jmp @i_loop
+
+@i_loop
+	%i =w phi @start 0, @i_next %i1
+	%idone =w cslew %rows, %i
+	jnz %idone, @done, @j_loop
+
+@j_loop
+	%j =w phi @i_loop 0, @advance %j1
+	%jdone =w cslew %cols, %j
+	jnz %jdone, @i_next, @cell
+
+@cell
+	%izero =w ceqw %i, 0
+	jnz %izero, @top_row, @check_left
+
+@top_row
+	jmp @store
+
+@check_left
+	%jzero =w ceqw %j, 0
+	jnz %jzero, @left_column, @calculate
+
+@left_column
+	jmp @store
+
+@calculate
+	%im1 =w sub %i, 1
+	%jm1 =w sub %j, 1
+
+	# D[i-1, j] + 1 (deletion)
+	%upbase =w mul %im1, %cols
+	%upidx =w add %upbase, %j
+	%upidxl =l extsw %upidx
+	%upoff =l mul %upidxl, 4
+	%upaddr =l add %table, %upoff
+	%up0 =w loadw %upaddr
+	%up =w add %up0, 1
+
+	# D[i, j-1] + 1 (insertion)
+	%rowbase =w mul %i, %cols
+	%leftidx =w add %rowbase, %jm1
+	%leftidxl =l extsw %leftidx
+	%leftoff =l mul %leftidxl, 4
+	%leftaddr =l add %table, %leftoff
+	%left0 =w loadw %leftaddr
+	%left =w add %left0, 1
+
+	# Substitution cost: 0 if the bytes match, 1 otherwise.
+	%ai =l extsw %im1
+	%bi =l extsw %jm1
+	%achar =l add %a, %ai
+	%bchar =l add %b, %bi
+	%av =w loadub %achar
+	%bv =w loadub %bchar
+	%cost =w cnew %av, %bv
+
+	# D[i-1, j-1] + substitution cost
+	%diagbase =w mul %im1, %cols
+	%diagidx =w add %diagbase, %jm1
+	%diagidxl =l extsw %diagidx
+	%diagoff =l mul %diagidxl, 4
+	%diagaddr =l add %table, %diagoff
+	%diag0 =w loadw %diagaddr
+	%diag =w add %diag0, %cost
+
+	%m1 =w call $min(w %up, w %left)
+	%m2 =w call $min(w %m1, w %diag)
+	jmp @store
+
+@store
+	%value =w phi @top_row %j, @left_column %i, @calculate %m2
+	%row =w mul %i, %cols
+	%idx =w add %row, %j
+	%idxl =l extsw %idx
+	%off =l mul %idxl, 4
+	%addr =l add %table, %off
+	storew %value, %addr
+	jmp @advance
+
+@advance
+	%j1 =w add %j, 1
+	jmp @j_loop
+
+@i_next
+	%i1 =w add %i, 1
+	jmp @i_loop
+
+@done
+	%lastrow =w mul %alen, %cols
+	%lastidx =w add %lastrow, %blen
+	%lastidxl =l extsw %lastidx
+	%lastoff =l mul %lastidxl, 4
+	%lastaddr =l add %table, %lastoff
+	%result =w loadw %lastaddr
+	ret %result
+}
+
+export function w $main() {
+@start
+	%d1 =w call $distance(l $kitten, w 6, l $sitting, w 7)
+	%p1 =w call $printf(l $fmt, ..., l $kitten, l $sitting, w %d1)
+
+	%d2 =w call $distance(l $flaw, w 4, l $lawn, w 4)
+	%p2 =w call $printf(l $fmt, ..., l $flaw, l $lawn, w %d2)
+
+	%d3 =w call $distance(l $empty, w 0, l $abc, w 3)
+	%p3 =w call $printf(l $fmt, ..., l $empty, l $abc, w %d3)
+
+	%d4 =w call $distance(l $same, w 4, l $same, w 4)
+	%p4 =w call $printf(l $fmt, ..., l $same, l $same, w %d4)
+	ret 0
+}
+
+data $fmt = { b "distance(\"%s\", \"%s\") = %d\n", b 0 }
+data $kitten = { b "kitten", b 0 }
+data $sitting = { b "sitting", b 0 }
+data $flaw = { b "flaw", b 0 }
+data $lawn = { b "lawn", b 0 }
+data $empty = { b 0 }
+data $abc = { b "abc", b 0 }
+data $same = { b "same", b 0 }
