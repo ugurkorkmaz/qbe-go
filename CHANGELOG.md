@@ -2,13 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.17.0] - 2026-12-13
+
+This minor release adds a set of self-contained QBE example programs and makes
+the browser playground's example menu build directly from `examples/*.ssa`.
+
+### Added
+
+- Example QBE programs covering recursion, loops, aggregates, variadic calls,
+  memory access, and a Brainfuck-to-QBE compiler written in QBE SSA.
 
 ### Changed
 
 - The browser playground now generates its example menu from `examples/*.ssa`
   instead of hardcoding samples, so new examples appear automatically after a
   rebuild.
+- GitHub Pages redeploys when `examples/**` changes.
 
 ## [v0.16.0] - 2026-12-09
 
