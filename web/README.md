@@ -12,8 +12,8 @@ go run ./cmd/qbe-dev playground -serve
 ```
 
 The command builds `web/qbe-playground.wasm`, copies the matching
-`wasm_exec.js` from the active Go toolchain, and starts a local server at
-<http://127.0.0.1:8080/>.
+`wasm_exec.js` from the active Go toolchain, generates `web/examples.js` from
+`examples/*.ssa`, and starts a local server at <http://127.0.0.1:8080/>.
 
 Build without serving:
 
@@ -27,8 +27,10 @@ Smoke-test the built compiler with Node:
 node web/smoke_test.js
 ```
 
-The generated `wasm_exec.js` and `qbe-playground.wasm` are not committed. They
-must be built with the same Go version; version mismatches between the Go
+The generated `wasm_exec.js`, `qbe-playground.wasm`, and `examples.js` are not
+committed. The example menu is generated from `examples/*.ssa`; adding a file
+there and rebuilding is enough to make it appear in the playground. The wasm
+files must be built with the same Go version; version mismatches between the Go
 runtime and `wasm_exec.js` are not supported.
 
 Opening `index.html` directly from disk does not work because browsers block

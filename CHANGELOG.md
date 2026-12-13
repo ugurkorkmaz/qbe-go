@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The browser playground now generates its example menu from `examples/*.ssa`
+  instead of hardcoding samples, so new examples appear automatically after a
+  rebuild.
+
 ## [v0.16.0] - 2026-12-09
 
 This minor release adds a browser playground that runs the QBE-Go compiler

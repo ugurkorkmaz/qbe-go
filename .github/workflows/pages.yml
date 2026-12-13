@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "examples/**"
       - "cmd/qbe-playground/**"
       - "cmd/qbe-dev/**"
       - "internal/devtool/**"
