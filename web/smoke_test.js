@@ -6,6 +6,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 
 globalThis.require = require;
 globalThis.fs = fs;
@@ -18,8 +19,16 @@ globalThis.crypto ??= require("crypto");
 require("./wasm_exec.js");
 
 const wasmPath = path.join(__dirname, "qbe-playground.wasm");
+const examplesPath = path.join(__dirname, "examples.js");
 
 async function main() {
+  const sandbox = { window: {} };
+  vm.runInNewContext(fs.readFileSync(examplesPath, "utf8"), sandbox);
+  const examples = sandbox.window.QBE_EXAMPLES;
+  if (!Array.isArray(examples) || !examples.some((example) => example.name === "hello")) {
+    throw new Error("examples.js does not contain the generated examples");
+  }
+
   const go = new Go();
   const result = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject);
   go.run(result.instance);
@@ -30,6 +39,12 @@ async function main() {
   }
   if (typeof globalThis.qbeCompile !== "function") {
     throw new Error("qbeCompile was not registered");
+  }
+
+  const hello = examples.find((example) => example.name === "hello");
+  const helloOut = globalThis.qbeCompile(hello.source, "arm64_apple", true, false);
+  if (!helloOut.ok || !helloOut.output.includes(".text")) {
+    throw new Error(`hello example did not compile: ${helloOut.error || "empty output"}`);
   }
 
   const source = `export function w $add(w %a, w %b) {

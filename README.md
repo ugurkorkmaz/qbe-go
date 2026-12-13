@@ -161,9 +161,10 @@ go run ./cmd/qbe-dev playground -serve
 ```
 
 Open <http://127.0.0.1:8080/>, edit QBE IR, and inspect the generated assembly.
-The playground builds `web/qbe-playground.wasm` and copies the matching
-`wasm_exec.js` from the active Go toolchain. See [`web/README.md`](web/README.md)
-for build and deployment details.
+The playground builds `web/qbe-playground.wasm`, copies the matching
+`wasm_exec.js` from the active Go toolchain, and generates its example menu from
+`examples/*.ssa`. See [`web/README.md`](web/README.md) for build and deployment
+details.
 
 ### Run the tests
 

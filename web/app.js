@@ -1,39 +1,7 @@
 "use strict";
 
-const examples = {
-  add: `export function w $add(w %a, w %b) {
-@start
-	%sum =w add %a, %b
-	ret %sum
-}
-`,
-  hello: `export function w $main() {
-@start
-	%msg =l copy $hello
-	%ignored =w call $puts(l %msg)
-	ret 0
-}
-
-data $hello = { b "Hello from QBE-Go!", b 0 }
-`,
-  loop: `# Sum 100 + 99 + ... + 1 and store the result in $a.
-data $a = { w 0 }
-
-export function $test() {
-@start
-	jmp @loop
-@loop
-	%s =w phi @start 0, @loop %s1
-	%n =w phi @start 100, @loop %n1
-	%s1 =w add %s, %n
-	%n1 =w sub %n, 1
-	jnz %n1, @loop, @done
-@done
-	storew %s1, $a
-	ret
-}
-`,
-};
+let examples = {};
+let defaultExample = "hello";
 
 const targetNames = {
   arm64_apple: "macOS ARM64",
@@ -67,11 +35,39 @@ let ready = false;
 let lastOutput = "";
 
 function init() {
+  examples = loadExamples();
+  defaultExample = Object.hasOwn(examples, "hello")
+    ? "hello"
+    : Object.keys(examples)[0] || "custom";
   restoreState();
   bindUI();
   updateGutter();
   setStatus("Loading compiler…", "busy");
+  if (Object.keys(examples).length === 0) {
+    showError("No playground examples were generated. Run: go run ./cmd/qbe-dev playground -serve");
+  }
   boot();
+}
+
+function loadExamples() {
+  const list = Array.isArray(window.QBE_EXAMPLES) ? window.QBE_EXAMPLES : [];
+  const map = {};
+  el.example.innerHTML = "";
+
+  for (const item of list) {
+    if (!item || typeof item.name !== "string" || typeof item.source !== "string") continue;
+    map[item.name] = item.source;
+    const option = document.createElement("option");
+    option.value = item.name;
+    option.textContent = item.name;
+    el.example.appendChild(option);
+  }
+
+  const custom = document.createElement("option");
+  custom.value = "custom";
+  custom.textContent = "custom";
+  el.example.appendChild(custom);
+  return map;
 }
 
 function restoreState() {
@@ -85,20 +81,22 @@ function restoreState() {
   if (state && typeof state.source === "string" && state.source.length > 0) {
     el.source.value = state.source;
   } else {
-    el.source.value = examples.add;
+    el.source.value = examples[defaultExample] || "";
   }
 
+  let selected = defaultExample;
   if (state) {
     if (Object.hasOwn(targetNames, state.target)) el.target.value = state.target;
     if (state.optimize === "0" || state.optimize === "1") el.optimize.value = state.optimize;
     el.debug.checked = Boolean(state.debug);
-    if (state.example && el.example.querySelector(`option[value="${state.example}"]`)) {
-      el.example.value = state.example;
+    if (state.example === "custom" || Object.hasOwn(examples, state.example)) {
+      selected = state.example;
     }
   }
+  el.example.value = selected;
 
-  if (el.example.value !== "custom") {
-    const sample = examples[el.example.value];
+  if (selected !== "custom") {
+    const sample = examples[selected];
     if (sample !== undefined && sample !== el.source.value) el.example.value = "custom";
   }
 }
