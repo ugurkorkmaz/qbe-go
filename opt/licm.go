@@ -83,12 +83,6 @@ func LICM(f *ir.Function) bool {
 		//   4. No HasSideEffects()
 		hoistable := make(map[ir.Ref]bool) // temp -> is hoistable
 
-		// Single snapshot of loop instructions built once before fixpoint loop
-		var loopInsns []ir.Instruction
-		for _, blk := range loopBlocks {
-			loopInsns = append(loopInsns, blk.Ins...)
-		}
-
 		// Build inLoopDef: temps defined inside the loop body
 		inLoopDef := make(map[ir.Ref]bool) // temp -> defined inside loop
 		for _, blk := range loopBlocks {
@@ -104,107 +98,101 @@ func LICM(f *ir.Function) bool {
 			}
 		}
 
+		// Identify movable instructions via fixpoint iteration.
+		// No loopInsns snapshot: iterate loopBlocks directly each fixpoint step.
+
 		changed := true
 		for changed {
 			changed = false
-			// Iterate over the pre-built snapshot; fixpoint just marks temps
-			// in hoistable until no new temps are added.
-			for _, ins := range loopInsns {
-				if hoistable[ins.To] {
-					continue
-				}
-				if !ins.To.IsTmp() {
-					continue
-				}
-
-				// Check opcode is pure non-trapping scalar op
-				if !isPureScalarOp(ins.Op) {
-					continue
-				}
-
-				// Check HasSideEffects
-				if ins.HasSideEffects() {
-					continue
-				}
-
-				// Check every RTmp operand
-				allOpsOK := true
-				for _, arg := range ins.Arg {
-					if arg.Kind == ir.RTmp {
-						// If this temp is defined inside the loop and not yet
-						// marked hoistable, reject
-						if inLoopDef[arg] && !hoistable[arg] {
-							allOpsOK = false
-							break
-						}
-						// Reject RSlot/RReg/RMem/RCall/unknown
-						if arg.Kind == ir.RSlot || arg.Kind == ir.RReg ||
-							arg.Kind == ir.RMem || arg.Kind == ir.RCall {
-							allOpsOK = false
-							break
-						}
+			// Iterate loopBlocks directly; no copying loopInsns.
+			for _, blk := range loopBlocks {
+				for i := range blk.Ins {
+					ins := &blk.Ins[i]
+					if hoistable[ins.To] {
+						continue
 					}
-					// Non-RTmp kinds (RCon, RInt, RUndef, RType, RSym, RArg, RFrame)
-					// are allowed by default
-				}
+					if !ins.To.IsTmp() {
+						continue
+					}
 
-				if !allOpsOK {
-					continue
-				}
+					// Check opcode is pure non-trapping scalar op
+					if !isPureScalarOp(ins.Op) {
+						continue
+					}
 
-				hoistable[ins.To] = true
-				changed = true
+					// Check HasSideEffects
+					if ins.HasSideEffects() {
+						continue
+					}
+
+					// Check every RTmp operand
+					allOpsOK := true
+					for _, arg := range ins.Arg {
+						if arg.Kind == ir.RTmp {
+							// If this temp is defined inside the loop and not yet
+							// marked hoistable, reject
+							if inLoopDef[arg] && !hoistable[arg] {
+								allOpsOK = false
+								break
+							}
+							// Reject RSlot/RReg/RMem/RCall/unknown
+							if arg.Kind == ir.RSlot || arg.Kind == ir.RReg ||
+								arg.Kind == ir.RMem || arg.Kind == ir.RCall {
+								allOpsOK = false
+								break
+							}
+						}
+						// Non-RTmp kinds (RCon, RInt, RUndef, RType, RSym, RArg, RFrame)
+						// are allowed by default
+					}
+
+					if !allOpsOK {
+						continue
+					}
+
+					hoistable[ins.To] = true
+					changed = true
+				}
 			}
 		}
 
-		// Collect which temps are marked hoistable, capturing instructions
-		// before we remove them from original blocks.
-		type hoistedIns struct {
-			ins   ir.Instruction
-			block *ir.Block
-			index int
-		}
-		var toHoist []hoistedIns
-
-		for _, blk := range loopBlocks {
-			for i, ins := range blk.Ins {
-				if hoistable[ins.To] {
-					toHoist = append(toHoist, hoistedIns{ins: ins, block: blk, index: i})
-				}
+		// Count hoisted temps.
+		hoistCount := 0
+		for _, v := range hoistable {
+			if v {
+				hoistCount++
 			}
 		}
-
-		if len(toHoist) == 0 {
+		if hoistCount == 0 {
 			continue
 		}
 
-		// Collect hoisted instructions in valid order by iterating f.Blocks in
-		// RPO order (already set by FillRPO), restricted to the loop block set,
-		// in original per-block instruction order. This ensures defs before uses
-		// in the preheader respects dominator order.
+		// Collect hoistList and remove moved instructions in a single pass
+		// over f.Blocks ∩ loopBlockSet using in-place write-index compaction.
+		// Also build hoistList in RPO block order (defs before uses).
 		var hoistList []ir.Instruction
-		hoistableTemps := make(map[ir.Ref]bool)
-		for _, h := range toHoist {
-			hoistableTemps[h.ins.To] = true
-		}
 
-		// Remove moved instructions and collect hoistList in a single pass
-		// over f.Blocks ∩ loopBlockSet using write-index compaction.
+		// Single pass: for each loop block in RPO order, compact Ins in place
+		// and collect hoisted instructions.
 		for _, rb := range f.Blocks {
 			if !loopBlockSet[rb] {
 				continue
 			}
-			// Scan block's original instructions, collect hoistable ones,
-			// and rebuild the slice filtering out moved instructions.
-			newIns := make([]ir.Instruction, 0, len(rb.Ins))
-			for _, ins := range rb.Ins {
-				if hoistableTemps[ins.To] {
-					hoistList = append(hoistList, ins)
-				} else {
-					newIns = append(newIns, ins)
+			ins := rb.Ins
+			w := 0
+			for i := range ins {
+				if ins[i].To.IsTmp() && hoistable[ins[i].To] {
+					hoistList = append(hoistList, ins[i])
+					continue
 				}
+				ins[w] = ins[i]
+				w++
 			}
-			rb.Ins = newIns
+			rb.Ins = ins[:w]
+		}
+
+		if len(hoistList) == 0 {
+			continue
 		}
 
 		// Append hoistable instructions to preheader, before its terminator.
@@ -218,12 +206,10 @@ func LICM(f *ir.Function) bool {
 		}
 
 		if preheadIdx >= 0 && preheadIdx < len(f.Blocks) {
-			// Insert hoistable instructions before the terminator
+			// Append hoistable instructions before the terminator.
+			// Use append to add after existing instructions.
 			existing := f.Blocks[preheadIdx].Ins
-			newInsns := make([]ir.Instruction, len(existing)+len(hoistList))
-			copy(newInsns, existing)
-			copy(newInsns[len(existing):], hoistList)
-			f.Blocks[preheadIdx].Ins = newInsns
+			f.Blocks[preheadIdx].Ins = append(existing, hoistList...)
 		}
 
 		movedAny = true
