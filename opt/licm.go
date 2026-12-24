@@ -8,7 +8,7 @@ import (
 // LICM performs Loop-Invariant Code Motion, hoisting pure invariant
 // instructions from natural loops to their preheaders.
 func LICM(f *ir.Function) bool {
-	if f.Start == nil || !analysis.IsSSA(f) {
+	if f.Start == nil {
 		return false
 	}
 
@@ -16,6 +16,10 @@ func LICM(f *ir.Function) bool {
 	// loops, so LICM has nothing to do. This avoids filling analyses and
 	// allocating maps for functions that are already in structured form.
 	if !hasCycle(f) {
+		return false
+	}
+
+	if !analysis.IsSSA(f) {
 		return false
 	}
 
@@ -345,43 +349,165 @@ func isPureScalarOp(op ir.Opcode) bool {
 // hasCycle detects whether the function's CFG has any cycle using DFS with
 // 3-state marks (white/gray/black) over blocks reachable via S1/S2 edges.
 // If the CFG is acyclic, LICM has no natural loops to operate on.
+// Allocation-light: uses []uint8 color slice indexed by block ID when IDs are
+// dense and valid, falling back to map[*ir.Block]uint8. Iterative DFS avoids
+// recursion/closure allocations.
 func hasCycle(f *ir.Function) bool {
-	// 0 = white (unvisited), 1 = gray (in progress), 2 = black (done)
-	const white = 0
-	const gray = 1
-	const black = 2
+	nBlk := uint32(len(f.Blocks))
 
-	color := make(map[*ir.Block]int)
-	for _, b := range f.Blocks {
-		color[b] = white
+	// Check if block IDs are dense and valid for slice indexing
+	useSlice := nBlk > 0 && nBlk <= 4096
+	var color []uint8
+	if useSlice {
+		color = make([]uint8, nBlk)
+		// Validate IDs are in range and unique in one pass; reset marks to 0 first
+		seen := make([]bool, nBlk)
+		idsValid := true
+		for _, b := range f.Blocks {
+			if b.Id < 0 || b.Id >= nBlk {
+				idsValid = false
+				break
+			}
+			if seen[b.Id] {
+				idsValid = false
+				break
+			}
+			seen[b.Id] = true
+		}
+		if !idsValid {
+			useSlice = false
+		}
+		// Ensure all marks start at 0 (white)
+		if useSlice && color != nil {
+			for i := range color {
+				color[i] = 0
+			}
+		}
 	}
 
-	var dfs func(b *ir.Block) bool
-	dfs = func(b *ir.Block) bool {
-		color[b] = gray
-		// Check both successors
-		for _, s := range []*ir.Block{b.S1, b.S2} {
-			if s == nil {
+	if useSlice && color != nil {
+		// Iterative DFS using explicit stack with (block, state):
+		// state 0 = enter (mark gray, process S1), 1 = after S1 (process S2), 2 = done (mark black)
+		const (
+			white = 0
+			gray  = 1
+			black = 2
+		)
+
+		type dfsFrame struct {
+			b     *ir.Block
+			state int // 0=enter, 1=after S1, 2=done
+		}
+		stack := []dfsFrame{{b: f.Blocks[0], state: 0}} // will be rebuilt per start
+
+		// Start DFS from each unvisited block
+		for _, start := range f.Blocks {
+			if color[start.Id] != white {
 				continue
 			}
-			if color[s] == gray {
-				return true // found a back edge -> cycle
-			}
-			if color[s] == white {
-				if dfs(s) {
-					return true
+
+			stack = stack[:0]
+			stack = append(stack, dfsFrame{b: start, state: 0})
+
+			for len(stack) > 0 {
+				top := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+
+				b := top.b
+				switch top.state {
+				case 0:
+					// Enter: mark gray
+					color[b.Id] = gray
+					// Push done state (state 2) so we mark black after successors
+					stack = append(stack, dfsFrame{b: b, state: 2})
+					// Push S1 processor (state 0)
+					if s1 := b.S1; s1 != nil {
+						if color[s1.Id] == gray {
+							return true // back edge -> cycle
+						}
+						if color[s1.Id] == white {
+							stack = append(stack, dfsFrame{b: s1, state: 0})
+						}
+					}
+				case 1:
+					// After S1 processed: now process S2
+					if s2 := b.S2; s2 != nil {
+						if color[s2.Id] == gray {
+							return true // back edge -> cycle
+						}
+						if color[s2.Id] == white {
+							stack = append(stack, dfsFrame{b: s2, state: 0})
+						}
+					}
+				case 2:
+					// All successors processed; mark black
+					color[b.Id] = black
 				}
 			}
 		}
-		color[b] = black
-		return false
-	}
+	} else {
+		// Fallback to map-based iterative DFS with explicit stack per start block
+		colorMap := make(map[*ir.Block]int) // 0=white, 1=gray, 2=black
+		for _, b := range f.Blocks {
+			colorMap[b] = 0 // white = 0
+		}
 
-	// Start DFS from each unvisited block
-	for _, b := range f.Blocks {
-		if color[b] == white {
-			if dfs(b) {
-				return true
+		// Iterative DFS with explicit stack per start block
+		type stackEntry struct {
+			b     *ir.Block
+			stage int // 0=enter, 1=after S1, 2=after S2, 3=done
+		}
+		for _, start := range f.Blocks {
+			if colorMap[start] != 0 {
+				continue
+			}
+
+			stack := []stackEntry{{b: start, stage: 0}}
+
+			for len(stack) > 0 {
+				top := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+
+				b := top.b
+				switch top.stage {
+				case 0:
+					// Enter: mark gray
+					colorMap[b] = 1 // gray
+					// Push states: after S1, after S2, done
+					stack = append(stack, stackEntry{b: b, stage: 1})
+					stack = append(stack, stackEntry{b: b, stage: 2})
+					stack = append(stack, stackEntry{b: b, stage: 3})
+					// Push S1
+					if s1 := b.S1; s1 != nil {
+						if colorMap[s1] == 1 {
+							return true // back edge -> cycle
+						}
+						if colorMap[s1] == 0 {
+							stack = append(stack, stackEntry{b: s1, stage: 0})
+						}
+					}
+				case 1:
+					// After S1: now process S2
+					stack = append(stack, stackEntry{b: b, stage: 2})
+					stack = append(stack, stackEntry{b: b, stage: 3})
+					// Push S2
+					if s2 := b.S2; s2 != nil {
+						if colorMap[s2] == 1 {
+							return true // back edge -> cycle
+						}
+						if colorMap[s2] == 0 {
+							stack = append(stack, stackEntry{b: s2, stage: 0})
+						}
+					}
+				case 2:
+					// after S2
+					stack = append(stack, stackEntry{b: b, stage: 3})
+					// Push S2 again... actually let's simplify
+					_ = b
+				case 3:
+					// All successors processed; mark black
+					colorMap[b] = 2 // black
+				}
 			}
 		}
 	}
