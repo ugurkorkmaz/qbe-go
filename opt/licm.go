@@ -178,41 +178,33 @@ func LICM(f *ir.Function) bool {
 			continue
 		}
 
-		// Collect hoisted instructions in valid order BEFORE removing them from
-		// original blocks. Iterate f.Blocks (RPO order) restricted to the loop
-		// block set, in original per-block instruction order.
+		// Collect hoisted instructions in valid order by iterating f.Blocks in
+		// RPO order (already set by FillRPO), restricted to the loop block set,
+		// in original per-block instruction order. This ensures defs before uses
+		// in the preheader respects dominator order.
 		var hoistList []ir.Instruction
-		seenLoopBlk := make(map[*ir.Block]bool)
-		for _, blk := range loopBlocks {
-			seenLoopBlk[blk] = true
-		}
-		hoistedTemps := make(map[ir.Ref]bool)
+		hoistableTemps := make(map[ir.Ref]bool)
 		for _, h := range toHoist {
-			hoistedTemps[h.ins.To] = true
-			hoistList = append(hoistList, h.ins)
+			hoistableTemps[h.ins.To] = true
 		}
 
-		// Remove moved instructions from their original blocks in a single
-		// rebuild pass. Group by block, collect indices to remove, rebuild each
-		// block's Ins slice once (filtering out moved indices).
-		indicesPerBlock := make(map[*ir.Block][]int)
-		for _, h := range toHoist {
-			indicesPerBlock[h.block] = append(indicesPerBlock[h.block], h.index)
-		}
-
-		for b, idxList := range indicesPerBlock {
-			// Build new slice filtering out moved indices
-			movedSet := make(map[int]bool)
-			for _, idx := range idxList {
-				movedSet[idx] = true
+		// Remove moved instructions and collect hoistList in a single pass
+		// over f.Blocks ∩ loopBlockSet using write-index compaction.
+		for _, rb := range f.Blocks {
+			if !loopBlockSet[rb] {
+				continue
 			}
-			newIns := make([]ir.Instruction, 0, len(b.Ins)-len(idxList))
-			for i, ins := range b.Ins {
-				if !movedSet[i] {
+			// Scan block's original instructions, collect hoistable ones,
+			// and rebuild the slice filtering out moved instructions.
+			newIns := make([]ir.Instruction, 0, len(rb.Ins))
+			for _, ins := range rb.Ins {
+				if hoistableTemps[ins.To] {
+					hoistList = append(hoistList, ins)
+				} else {
 					newIns = append(newIns, ins)
 				}
 			}
-			b.Ins = newIns
+			rb.Ins = newIns
 		}
 
 		// Append hoistable instructions to preheader, before its terminator.
