@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased] - 2026-12-24
+## [v0.18.0] - 2026-12-24
+
+This minor release adds a loop-invariant code motion pass to the optimizer, hoisting pure loop-invariant scalar instructions into a loop preheader.
 
 ### Added
 
