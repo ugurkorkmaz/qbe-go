@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased] - 2026-12-24
+
+### Added
+
+- Added a LICM (loop-invariant code motion) optimization pass that hoists pure, non-trapping, loop-invariant scalar instructions to a valid loop preheader.
+
 ## [v0.17.0] - 2026-12-13
 
 This minor release adds a set of self-contained QBE example programs and makes

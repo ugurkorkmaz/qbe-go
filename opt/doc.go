@@ -3,8 +3,9 @@
 // Current passes include:
 //
 //	DCE                 // remove instructions whose results are unused
-//	PhiElim             // replace phi nodes with copies on CFG edges
 //	GVN                 // value numbering over the dominator tree
+//	LICM                // loop-invariant code motion; hoists pure invariant
+//	// instructions from natural loops to their preheaders
 //	SCCP                // sparse conditional constant propagation
 //	CopyProp            // propagate copy chains
 //	SplitBlockLocalDefs // give block-local repeated definitions fresh names
