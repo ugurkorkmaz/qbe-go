@@ -17,10 +17,8 @@ concurrency:
 jobs:
   macos-arm64:
     name: Test (macOS arm64)
-    # Trusted same-repository PRs run on the local Apple-silicon runner.
-    # Fork and bot PRs use a GitHub-hosted runner so untrusted code never
-    # executes on that host.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && 'self-hosted' || 'macos-15' }}
+    # Runs on GitHub-hosted macOS arm64 runners (macos-15) for all PR types.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7

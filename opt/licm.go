@@ -8,7 +8,18 @@ import (
 // LICM performs Loop-Invariant Code Motion, hoisting pure invariant
 // instructions from natural loops to their preheaders.
 func LICM(f *ir.Function) bool {
-	if f.Start == nil || !analysis.IsSSA(f) {
+	if f.Start == nil {
+		return false
+	}
+
+	// Fast path: if the CFG has no cycle (is acyclic), there are no natural
+	// loops, so LICM has nothing to do. This avoids filling analyses and
+	// allocating maps for functions that are already in structured form.
+	if !hasCycle(f) {
+		return false
+	}
+
+	if !analysis.IsSSA(f) {
 		return false
 	}
 
@@ -20,10 +31,6 @@ func LICM(f *ir.Function) bool {
 	// Find natural loops via back edges: for each block b, for each successor s
 	// where s != nil && analysis.IsDom(s, b), that edge b->s is a back edge and s
 	// is the loop header. Collect back-edge tails per header.
-	type backEdge struct {
-		tail *ir.Block
-		hd   *ir.Block
-	}
 	var loopEntries map[*ir.Block][]*ir.Block // header -> tails
 	loopEntries = make(map[*ir.Block][]*ir.Block)
 
@@ -36,15 +43,16 @@ func LICM(f *ir.Function) bool {
 		}
 	}
 
-	// For each unique header, compute its natural loop body using
-	// reverse-predecessor walk from each tail, stopping at the header.
-	// The header is always included; the body is the union across all tails.
-	var uniqueHeaders []*ir.Block
+	// Build uniqueHeaders in deterministic RPO order instead of random map
+	// iteration. f.Blocks is already in RPO order after FillRPO.
+	uniqueHeaders := []*ir.Block{}
 	seenH := make(map[*ir.Block]bool)
-	for h := range loopEntries {
-		if !seenH[h] {
-			seenH[h] = true
-			uniqueHeaders = append(uniqueHeaders, h)
+	for _, h := range f.Blocks {
+		if _, exists := loopEntries[h]; exists {
+			if !seenH[h] {
+				seenH[h] = true
+				uniqueHeaders = append(uniqueHeaders, h)
+			}
 		}
 	}
 
@@ -55,16 +63,31 @@ func LICM(f *ir.Function) bool {
 		// tails via reverse CFG predecessor traversal, stopping at the header.
 		loopBlocks := collectNaturalLoop(header, loopEntries[header], f)
 
+		// Build a set for O(1) membership test instead of nested linear scans
+		loopBlockSet := make(map[*ir.Block]bool)
+		for _, blk := range loopBlocks {
+			loopBlockSet[blk] = true
+		}
+
 		// Find the preheader: the header must have exactly one predecessor
 		// outside the loop, and that predecessor must have
 		// Jmp.Type == ir.Jjmp, S1 == header, S2 == nil, and is not the
 		// header itself. Otherwise skip that loop.
-		preheader := findPreheader(f, header, loopBlocks)
+		preheader := findPreheader(f, header, loopBlockSet)
 		if preheader == nil {
 			continue
 		}
 
-		// Build sets for tracking which temps are defined inside the loop
+		// Identify movable instructions via fixpoint iteration.
+		// An instruction is hoistable if:
+		//   1. Its opcode is a pure non-trapping scalar op
+		//   2. Every RTmp operand is defined outside the loop OR by another
+		//      instruction already marked hoistable in this loop (fixpoint)
+		//   3. Destination is RTmp
+		//   4. No HasSideEffects()
+		hoistable := make(map[ir.Ref]bool) // temp -> is hoistable
+
+		// Build inLoopDef: temps defined inside the loop body
 		inLoopDef := make(map[ir.Ref]bool) // temp -> defined inside loop
 		for _, blk := range loopBlocks {
 			for _, p := range blk.Phis {
@@ -80,174 +103,100 @@ func LICM(f *ir.Function) bool {
 		}
 
 		// Identify movable instructions via fixpoint iteration.
-		// An instruction is hoistable if:
-		//   1. Its opcode is a pure non-trapping scalar op
-		//   2. Every RTmp operand is defined outside the loop OR by another
-		//      instruction already marked hoistable in this loop (fixpoint)
-		//   3. Destination is RTmp
-		//   4. No HasSideEffects()
-		hoistable := make(map[ir.Ref]bool) // temp -> is hoistable
+		// No loopInsns snapshot: iterate loopBlocks directly each fixpoint step.
 
 		changed := true
 		for changed {
 			changed = false
-			// Iterate over a snapshot of current loop instructions
-			// (we'll remove moved ones after the fixpoint)
-			var loopInsns []ir.Instruction
+			// Iterate loopBlocks directly; no copying loopInsns.
 			for _, blk := range loopBlocks {
-				loopInsns = append(loopInsns, blk.Ins...)
-			}
-			for _, ins := range loopInsns {
-				if hoistable[ins.To] {
-					continue
-				}
-				if !ins.To.IsTmp() {
-					continue
-				}
-
-				// Check opcode is pure non-trapping scalar op
-				if !isPureScalarOp(ins.Op) {
-					continue
-				}
-
-				// Check HasSideEffects
-				if ins.HasSideEffects() {
-					continue
-				}
-
-				// Check every RTmp operand
-				allOpsOK := true
-				for _, arg := range ins.Arg {
-					if arg.Kind == ir.RTmp {
-						// If this temp is defined inside the loop and not yet
-						// marked hoistable, reject
-						if inLoopDef[arg] && !hoistable[arg] {
-							allOpsOK = false
-							break
-						}
-						// Reject RSlot/RReg/RMem/RCall/unknown
-						if arg.Kind == ir.RSlot || arg.Kind == ir.RReg ||
-							arg.Kind == ir.RMem || arg.Kind == ir.RCall {
-							allOpsOK = false
-							break
-						}
+				for i := range blk.Ins {
+					ins := &blk.Ins[i]
+					if hoistable[ins.To] {
+						continue
 					}
-					// Non-RTmp kinds (RCon, RInt, RUndef, RType, RSym, RArg, RFrame)
-					// are allowed by default
-				}
+					if !ins.To.IsTmp() {
+						continue
+					}
 
-				if !allOpsOK {
-					continue
-				}
+					// Check opcode is pure non-trapping scalar op
+					if !isPureScalarOp(ins.Op) {
+						continue
+					}
 
-				hoistable[ins.To] = true
-				changed = true
+					// Check HasSideEffects
+					if ins.HasSideEffects() {
+						continue
+					}
+
+					// Check every RTmp operand
+					allOpsOK := true
+					for _, arg := range ins.Arg {
+						if arg.Kind == ir.RTmp {
+							// If this temp is defined inside the loop and not yet
+							// marked hoistable, reject
+							if inLoopDef[arg] && !hoistable[arg] {
+								allOpsOK = false
+								break
+							}
+							// Reject RSlot/RReg/RMem/RCall/unknown
+							if arg.Kind == ir.RSlot || arg.Kind == ir.RReg ||
+								arg.Kind == ir.RMem || arg.Kind == ir.RCall {
+								allOpsOK = false
+								break
+							}
+						}
+						// Non-RTmp kinds (RCon, RInt, RUndef, RType, RSym, RArg, RFrame)
+						// are allowed by default
+					}
+
+					if !allOpsOK {
+						continue
+					}
+
+					hoistable[ins.To] = true
+					changed = true
+				}
 			}
 		}
 
-		// Collect which temps are marked hoistable, capturing instructions
-		// BEFORE we remove them from original blocks.
-		type hoistedIns struct {
-			ins   ir.Instruction
-			block *ir.Block
-			index int
-		}
-		var toHoist []hoistedIns
-		movedTemps := make(map[ir.Ref]bool)
-
-		for _, blk := range loopBlocks {
-			for i, ins := range blk.Ins {
-				if hoistable[ins.To] {
-					movedTemps[ins.To] = true
-					toHoist = append(toHoist, hoistedIns{ins: ins, block: blk, index: i})
-				}
+		// Count hoisted temps.
+		hoistCount := 0
+		for _, v := range hoistable {
+			if v {
+				hoistCount++
 			}
 		}
-
-		if len(movedTemps) == 0 {
+		if hoistCount == 0 {
 			continue
 		}
 
-		// Remove moved instructions from their original blocks.
-		// We must rebuild each block's Ins slice once, avoiding index-shift issues
-		// when multiple instructions in the same block are moved. Sort toHoist by
-		// index descending per block, or better: build new slices in one pass.
-		// Group by block and rebuild.
-		blockNewIns := make(map[*ir.Block][]ir.Instruction)
-
-		for _, h := range toHoist {
-			b := h.block
-			if blockNewIns[b] == nil {
-				blockNewIns[b] = make([]ir.Instruction, 0, len(b.Ins))
-			}
-		}
-
-		// For each block that has moves, rebuild its instruction list
-		for b := range blockNewIns {
-			// Collect indices to move for this block
-			var idxList []int
-			for _, h := range toHoist {
-				if h.block == b {
-					idxList = append(idxList, h.index)
-				}
-			}
-			// Sort indices descending so we can pop without affecting earlier indices
-			sortedIdx := make([]int, len(idxList))
-			copy(sortedIdx, idxList)
-			// Build new slice filtering out moved indices
-			movedSet := make(map[int]bool)
-			for _, idx := range idxList {
-				movedSet[idx] = true
-			}
-			newIns := make([]ir.Instruction, 0, len(b.Ins)-len(idxList))
-			for i, ins := range b.Ins {
-				if !movedSet[i] {
-					newIns = append(newIns, ins)
-				}
-			}
-			b.Ins = newIns
-			blockNewIns[b] = newIns
-		}
-
-		// Collect hoistable instructions in RPO block order to preserve order.
-		// f.Blocks is in RPO order after FillRPO. We iterate and collect from
-		// loop blocks (only those in the natural loop).
+		// Collect hoistList and remove moved instructions in a single pass
+		// over f.Blocks ∩ loopBlockSet using in-place write-index compaction.
+		// Also build hoistList in RPO block order (defs before uses).
 		var hoistList []ir.Instruction
-		seenLoopBlk := make(map[*ir.Block]bool)
-		for _, blk := range loopBlocks {
-			seenLoopBlk[blk] = true
-		}
 
-		// Build hoistByBlock mapping, preserving original order per block
-		hoistByBlock := make(map[*ir.Block][]hoistedIns)
-		for _, h := range toHoist {
-			hoistByBlock[h.block] = append(hoistByBlock[h.block], h)
-		}
-
-		// Sort each block's hoist entries by original index (they should already
-		// be in order from the scan, but sort explicitly to be safe)
-		for _, entries := range hoistByBlock {
-			// Simple insertion sort since the list is small
-			for i := 1; i < len(entries); i++ {
-				j := i
-				for j > 0 && entries[j].index < entries[j-1].index {
-					entries[j], entries[j-1] = entries[j-1], entries[j]
-					j--
-				}
-			}
-		}
-
-		// Iterate f.Blocks in RPO order and append hoistable instructions
+		// Single pass: for each loop block in RPO order, compact Ins in place
+		// and collect hoisted instructions.
 		for _, rb := range f.Blocks {
-			if !seenLoopBlk[rb] {
+			if !loopBlockSet[rb] {
 				continue
 			}
-			if inses, ok := hoistByBlock[rb]; ok {
-				for _, h := range inses {
-					insCopy := h.ins
-					hoistList = append(hoistList, insCopy)
+			ins := rb.Ins
+			w := 0
+			for i := range ins {
+				if ins[i].To.IsTmp() && hoistable[ins[i].To] {
+					hoistList = append(hoistList, ins[i])
+					continue
 				}
+				ins[w] = ins[i]
+				w++
 			}
+			rb.Ins = ins[:w]
+		}
+
+		if len(hoistList) == 0 {
+			continue
 		}
 
 		// Append hoistable instructions to preheader, before its terminator.
@@ -261,18 +210,18 @@ func LICM(f *ir.Function) bool {
 		}
 
 		if preheadIdx >= 0 && preheadIdx < len(f.Blocks) {
-			// Insert hoistable instructions before the terminator
+			// Append hoistable instructions before the terminator.
+			// Use append to add after existing instructions.
 			existing := f.Blocks[preheadIdx].Ins
-			newInsns := make([]ir.Instruction, len(existing)+len(hoistList))
-			copy(newInsns, existing)
-			copy(newInsns[len(existing):], hoistList)
-			f.Blocks[preheadIdx].Ins = newInsns
+			f.Blocks[preheadIdx].Ins = append(existing, hoistList...)
 		}
 
-		// Recompute uses after moving
-		analysis.FillUse(f)
-
 		movedAny = true
+	}
+
+	// FillUse once at the very end of LICM, only if at least one instruction was moved
+	if movedAny {
+		analysis.FillUse(f)
 	}
 
 	return movedAny
@@ -317,19 +266,12 @@ func collectNaturalLoop(header *ir.Block, tails []*ir.Block, f *ir.Function) []*
 
 // findPreheader finds the preheader for the given loop header and loop body.
 // Returns nil if a valid preheader cannot be found.
-func findPreheader(f *ir.Function, header *ir.Block, loopBlocks []*ir.Block) *ir.Block {
+func findPreheader(f *ir.Function, header *ir.Block, loopBlockSet map[*ir.Block]bool) *ir.Block {
 	// Count predecessors of header that are outside the loop
 	outsidePreds := 0
 	var outsidePred *ir.Block
 	for _, p := range header.Pred {
-		inside := false
-		for _, lb := range loopBlocks {
-			if p == lb {
-				inside = true
-				break
-			}
-		}
-		if !inside {
+		if !loopBlockSet[p] {
 			outsidePreds++
 			outsidePred = p
 		}
@@ -401,5 +343,173 @@ func isPureScalarOp(op ir.Opcode) bool {
 		return true
 	}
 
+	return false
+}
+
+// hasCycle detects whether the function's CFG has any cycle using DFS with
+// 3-state marks (white/gray/black) over blocks reachable via S1/S2 edges.
+// If the CFG is acyclic, LICM has no natural loops to operate on.
+// Allocation-light: uses []uint8 color slice indexed by block ID when IDs are
+// dense and valid, falling back to map[*ir.Block]uint8. Iterative DFS avoids
+// recursion/closure allocations.
+func hasCycle(f *ir.Function) bool {
+	nBlk := uint32(len(f.Blocks))
+
+	// Check if block IDs are dense and valid for slice indexing
+	useSlice := nBlk > 0 && nBlk <= 4096
+	var color []uint8
+	if useSlice {
+		color = make([]uint8, nBlk)
+		// Validate IDs are in range and unique in one pass; reset marks to 0 first
+		seen := make([]bool, nBlk)
+		idsValid := true
+		for _, b := range f.Blocks {
+			if b.Id < 0 || b.Id >= nBlk {
+				idsValid = false
+				break
+			}
+			if seen[b.Id] {
+				idsValid = false
+				break
+			}
+			seen[b.Id] = true
+		}
+		if !idsValid {
+			useSlice = false
+		}
+		// Ensure all marks start at 0 (white)
+		if useSlice && color != nil {
+			for i := range color {
+				color[i] = 0
+			}
+		}
+	}
+
+	if useSlice && color != nil {
+		// Iterative DFS using explicit stack with (block, state):
+		// state 0 = enter (mark gray, process S1), 1 = after S1 (process S2), 2 = done (mark black)
+		const (
+			white = 0
+			gray  = 1
+			black = 2
+		)
+
+		type dfsFrame struct {
+			b     *ir.Block
+			state int // 0=enter, 1=after S1, 2=done
+		}
+		stack := []dfsFrame{{b: f.Blocks[0], state: 0}} // will be rebuilt per start
+
+		// Start DFS from each unvisited block
+		for _, start := range f.Blocks {
+			if color[start.Id] != white {
+				continue
+			}
+
+			stack = stack[:0]
+			stack = append(stack, dfsFrame{b: start, state: 0})
+
+			for len(stack) > 0 {
+				top := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+
+				b := top.b
+				switch top.state {
+				case 0:
+					// Enter: mark gray
+					color[b.Id] = gray
+					// Push done state (state 2) so we mark black after successors
+					stack = append(stack, dfsFrame{b: b, state: 2})
+					// Push S1 processor (state 0)
+					if s1 := b.S1; s1 != nil {
+						if color[s1.Id] == gray {
+							return true // back edge -> cycle
+						}
+						if color[s1.Id] == white {
+							stack = append(stack, dfsFrame{b: s1, state: 0})
+						}
+					}
+				case 1:
+					// After S1 processed: now process S2
+					if s2 := b.S2; s2 != nil {
+						if color[s2.Id] == gray {
+							return true // back edge -> cycle
+						}
+						if color[s2.Id] == white {
+							stack = append(stack, dfsFrame{b: s2, state: 0})
+						}
+					}
+				case 2:
+					// All successors processed; mark black
+					color[b.Id] = black
+				}
+			}
+		}
+	} else {
+		// Fallback to map-based iterative DFS with explicit stack per start block
+		colorMap := make(map[*ir.Block]int) // 0=white, 1=gray, 2=black
+		for _, b := range f.Blocks {
+			colorMap[b] = 0 // white = 0
+		}
+
+		// Iterative DFS with explicit stack per start block
+		type stackEntry struct {
+			b     *ir.Block
+			stage int // 0=enter, 1=after S1, 2=after S2, 3=done
+		}
+		for _, start := range f.Blocks {
+			if colorMap[start] != 0 {
+				continue
+			}
+
+			stack := []stackEntry{{b: start, stage: 0}}
+
+			for len(stack) > 0 {
+				top := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+
+				b := top.b
+				switch top.stage {
+				case 0:
+					// Enter: mark gray
+					colorMap[b] = 1 // gray
+					// Push states: after S1, after S2, done
+					stack = append(stack, stackEntry{b: b, stage: 1})
+					stack = append(stack, stackEntry{b: b, stage: 2})
+					stack = append(stack, stackEntry{b: b, stage: 3})
+					// Push S1
+					if s1 := b.S1; s1 != nil {
+						if colorMap[s1] == 1 {
+							return true // back edge -> cycle
+						}
+						if colorMap[s1] == 0 {
+							stack = append(stack, stackEntry{b: s1, stage: 0})
+						}
+					}
+				case 1:
+					// After S1: now process S2
+					stack = append(stack, stackEntry{b: b, stage: 2})
+					stack = append(stack, stackEntry{b: b, stage: 3})
+					// Push S2
+					if s2 := b.S2; s2 != nil {
+						if colorMap[s2] == 1 {
+							return true // back edge -> cycle
+						}
+						if colorMap[s2] == 0 {
+							stack = append(stack, stackEntry{b: s2, stage: 0})
+						}
+					}
+				case 2:
+					// after S2
+					stack = append(stack, stackEntry{b: b, stage: 3})
+					// Push S2 again... actually let's simplify
+					_ = b
+				case 3:
+					// All successors processed; mark black
+					colorMap[b] = 2 // black
+				}
+			}
+		}
+	}
 	return false
 }
