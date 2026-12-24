@@ -12,6 +12,13 @@ func LICM(f *ir.Function) bool {
 		return false
 	}
 
+	// Fast path: if the CFG has no cycle (is acyclic), there are no natural
+	// loops, so LICM has nothing to do. This avoids filling analyses and
+	// allocating maps for functions that are already in structured form.
+	if !hasCycle(f) {
+		return false
+	}
+
 	// Recompute CFG analyses
 	analysis.FillPreds(f)
 	analysis.FillRPO(f)
@@ -20,10 +27,6 @@ func LICM(f *ir.Function) bool {
 	// Find natural loops via back edges: for each block b, for each successor s
 	// where s != nil && analysis.IsDom(s, b), that edge b->s is a back edge and s
 	// is the loop header. Collect back-edge tails per header.
-	type backEdge struct {
-		tail *ir.Block
-		hd   *ir.Block
-	}
 	var loopEntries map[*ir.Block][]*ir.Block // header -> tails
 	loopEntries = make(map[*ir.Block][]*ir.Block)
 
@@ -36,15 +39,16 @@ func LICM(f *ir.Function) bool {
 		}
 	}
 
-	// For each unique header, compute its natural loop body using
-	// reverse-predecessor walk from each tail, stopping at the header.
-	// The header is always included; the body is the union across all tails.
-	var uniqueHeaders []*ir.Block
+	// Build uniqueHeaders in deterministic RPO order instead of random map
+	// iteration. f.Blocks is already in RPO order after FillRPO.
+	uniqueHeaders := []*ir.Block{}
 	seenH := make(map[*ir.Block]bool)
-	for h := range loopEntries {
-		if !seenH[h] {
-			seenH[h] = true
-			uniqueHeaders = append(uniqueHeaders, h)
+	for _, h := range f.Blocks {
+		if _, exists := loopEntries[h]; exists {
+			if !seenH[h] {
+				seenH[h] = true
+				uniqueHeaders = append(uniqueHeaders, h)
+			}
 		}
 	}
 
@@ -55,16 +59,37 @@ func LICM(f *ir.Function) bool {
 		// tails via reverse CFG predecessor traversal, stopping at the header.
 		loopBlocks := collectNaturalLoop(header, loopEntries[header], f)
 
+		// Build a set for O(1) membership test instead of nested linear scans
+		loopBlockSet := make(map[*ir.Block]bool)
+		for _, blk := range loopBlocks {
+			loopBlockSet[blk] = true
+		}
+
 		// Find the preheader: the header must have exactly one predecessor
 		// outside the loop, and that predecessor must have
 		// Jmp.Type == ir.Jjmp, S1 == header, S2 == nil, and is not the
 		// header itself. Otherwise skip that loop.
-		preheader := findPreheader(f, header, loopBlocks)
+		preheader := findPreheader(f, header, loopBlockSet)
 		if preheader == nil {
 			continue
 		}
 
-		// Build sets for tracking which temps are defined inside the loop
+		// Identify movable instructions via fixpoint iteration.
+		// An instruction is hoistable if:
+		//   1. Its opcode is a pure non-trapping scalar op
+		//   2. Every RTmp operand is defined outside the loop OR by another
+		//      instruction already marked hoistable in this loop (fixpoint)
+		//   3. Destination is RTmp
+		//   4. No HasSideEffects()
+		hoistable := make(map[ir.Ref]bool) // temp -> is hoistable
+
+		// Single snapshot of loop instructions built once before fixpoint loop
+		var loopInsns []ir.Instruction
+		for _, blk := range loopBlocks {
+			loopInsns = append(loopInsns, blk.Ins...)
+		}
+
+		// Build inLoopDef: temps defined inside the loop body
 		inLoopDef := make(map[ir.Ref]bool) // temp -> defined inside loop
 		for _, blk := range loopBlocks {
 			for _, p := range blk.Phis {
@@ -79,24 +104,11 @@ func LICM(f *ir.Function) bool {
 			}
 		}
 
-		// Identify movable instructions via fixpoint iteration.
-		// An instruction is hoistable if:
-		//   1. Its opcode is a pure non-trapping scalar op
-		//   2. Every RTmp operand is defined outside the loop OR by another
-		//      instruction already marked hoistable in this loop (fixpoint)
-		//   3. Destination is RTmp
-		//   4. No HasSideEffects()
-		hoistable := make(map[ir.Ref]bool) // temp -> is hoistable
-
 		changed := true
 		for changed {
 			changed = false
-			// Iterate over a snapshot of current loop instructions
-			// (we'll remove moved ones after the fixpoint)
-			var loopInsns []ir.Instruction
-			for _, blk := range loopBlocks {
-				loopInsns = append(loopInsns, blk.Ins...)
-			}
+			// Iterate over the pre-built snapshot; fixpoint just marks temps
+			// in hoistable until no new temps are added.
 			for _, ins := range loopInsns {
 				if hoistable[ins.To] {
 					continue
@@ -146,54 +158,49 @@ func LICM(f *ir.Function) bool {
 		}
 
 		// Collect which temps are marked hoistable, capturing instructions
-		// BEFORE we remove them from original blocks.
+		// before we remove them from original blocks.
 		type hoistedIns struct {
 			ins   ir.Instruction
 			block *ir.Block
 			index int
 		}
 		var toHoist []hoistedIns
-		movedTemps := make(map[ir.Ref]bool)
 
 		for _, blk := range loopBlocks {
 			for i, ins := range blk.Ins {
 				if hoistable[ins.To] {
-					movedTemps[ins.To] = true
 					toHoist = append(toHoist, hoistedIns{ins: ins, block: blk, index: i})
 				}
 			}
 		}
 
-		if len(movedTemps) == 0 {
+		if len(toHoist) == 0 {
 			continue
 		}
 
-		// Remove moved instructions from their original blocks.
-		// We must rebuild each block's Ins slice once, avoiding index-shift issues
-		// when multiple instructions in the same block are moved. Sort toHoist by
-		// index descending per block, or better: build new slices in one pass.
-		// Group by block and rebuild.
-		blockNewIns := make(map[*ir.Block][]ir.Instruction)
-
+		// Collect hoisted instructions in valid order BEFORE removing them from
+		// original blocks. Iterate f.Blocks (RPO order) restricted to the loop
+		// block set, in original per-block instruction order.
+		var hoistList []ir.Instruction
+		seenLoopBlk := make(map[*ir.Block]bool)
+		for _, blk := range loopBlocks {
+			seenLoopBlk[blk] = true
+		}
+		hoistedTemps := make(map[ir.Ref]bool)
 		for _, h := range toHoist {
-			b := h.block
-			if blockNewIns[b] == nil {
-				blockNewIns[b] = make([]ir.Instruction, 0, len(b.Ins))
-			}
+			hoistedTemps[h.ins.To] = true
+			hoistList = append(hoistList, h.ins)
 		}
 
-		// For each block that has moves, rebuild its instruction list
-		for b := range blockNewIns {
-			// Collect indices to move for this block
-			var idxList []int
-			for _, h := range toHoist {
-				if h.block == b {
-					idxList = append(idxList, h.index)
-				}
-			}
-			// Sort indices descending so we can pop without affecting earlier indices
-			sortedIdx := make([]int, len(idxList))
-			copy(sortedIdx, idxList)
+		// Remove moved instructions from their original blocks in a single
+		// rebuild pass. Group by block, collect indices to remove, rebuild each
+		// block's Ins slice once (filtering out moved indices).
+		indicesPerBlock := make(map[*ir.Block][]int)
+		for _, h := range toHoist {
+			indicesPerBlock[h.block] = append(indicesPerBlock[h.block], h.index)
+		}
+
+		for b, idxList := range indicesPerBlock {
 			// Build new slice filtering out moved indices
 			movedSet := make(map[int]bool)
 			for _, idx := range idxList {
@@ -206,48 +213,6 @@ func LICM(f *ir.Function) bool {
 				}
 			}
 			b.Ins = newIns
-			blockNewIns[b] = newIns
-		}
-
-		// Collect hoistable instructions in RPO block order to preserve order.
-		// f.Blocks is in RPO order after FillRPO. We iterate and collect from
-		// loop blocks (only those in the natural loop).
-		var hoistList []ir.Instruction
-		seenLoopBlk := make(map[*ir.Block]bool)
-		for _, blk := range loopBlocks {
-			seenLoopBlk[blk] = true
-		}
-
-		// Build hoistByBlock mapping, preserving original order per block
-		hoistByBlock := make(map[*ir.Block][]hoistedIns)
-		for _, h := range toHoist {
-			hoistByBlock[h.block] = append(hoistByBlock[h.block], h)
-		}
-
-		// Sort each block's hoist entries by original index (they should already
-		// be in order from the scan, but sort explicitly to be safe)
-		for _, entries := range hoistByBlock {
-			// Simple insertion sort since the list is small
-			for i := 1; i < len(entries); i++ {
-				j := i
-				for j > 0 && entries[j].index < entries[j-1].index {
-					entries[j], entries[j-1] = entries[j-1], entries[j]
-					j--
-				}
-			}
-		}
-
-		// Iterate f.Blocks in RPO order and append hoistable instructions
-		for _, rb := range f.Blocks {
-			if !seenLoopBlk[rb] {
-				continue
-			}
-			if inses, ok := hoistByBlock[rb]; ok {
-				for _, h := range inses {
-					insCopy := h.ins
-					hoistList = append(hoistList, insCopy)
-				}
-			}
 		}
 
 		// Append hoistable instructions to preheader, before its terminator.
@@ -269,10 +234,12 @@ func LICM(f *ir.Function) bool {
 			f.Blocks[preheadIdx].Ins = newInsns
 		}
 
-		// Recompute uses after moving
-		analysis.FillUse(f)
-
 		movedAny = true
+	}
+
+	// FillUse once at the very end of LICM, only if at least one instruction was moved
+	if movedAny {
+		analysis.FillUse(f)
 	}
 
 	return movedAny
@@ -317,19 +284,12 @@ func collectNaturalLoop(header *ir.Block, tails []*ir.Block, f *ir.Function) []*
 
 // findPreheader finds the preheader for the given loop header and loop body.
 // Returns nil if a valid preheader cannot be found.
-func findPreheader(f *ir.Function, header *ir.Block, loopBlocks []*ir.Block) *ir.Block {
+func findPreheader(f *ir.Function, header *ir.Block, loopBlockSet map[*ir.Block]bool) *ir.Block {
 	// Count predecessors of header that are outside the loop
 	outsidePreds := 0
 	var outsidePred *ir.Block
 	for _, p := range header.Pred {
-		inside := false
-		for _, lb := range loopBlocks {
-			if p == lb {
-				inside = true
-				break
-			}
-		}
-		if !inside {
+		if !loopBlockSet[p] {
 			outsidePreds++
 			outsidePred = p
 		}
@@ -401,5 +361,51 @@ func isPureScalarOp(op ir.Opcode) bool {
 		return true
 	}
 
+	return false
+}
+
+// hasCycle detects whether the function's CFG has any cycle using DFS with
+// 3-state marks (white/gray/black) over blocks reachable via S1/S2 edges.
+// If the CFG is acyclic, LICM has no natural loops to operate on.
+func hasCycle(f *ir.Function) bool {
+	// 0 = white (unvisited), 1 = gray (in progress), 2 = black (done)
+	const white = 0
+	const gray = 1
+	const black = 2
+
+	color := make(map[*ir.Block]int)
+	for _, b := range f.Blocks {
+		color[b] = white
+	}
+
+	var dfs func(b *ir.Block) bool
+	dfs = func(b *ir.Block) bool {
+		color[b] = gray
+		// Check both successors
+		for _, s := range []*ir.Block{b.S1, b.S2} {
+			if s == nil {
+				continue
+			}
+			if color[s] == gray {
+				return true // found a back edge -> cycle
+			}
+			if color[s] == white {
+				if dfs(s) {
+					return true
+				}
+			}
+		}
+		color[b] = black
+		return false
+	}
+
+	// Start DFS from each unvisited block
+	for _, b := range f.Blocks {
+		if color[b] == white {
+			if dfs(b) {
+				return true
+			}
+		}
+	}
 	return false
 }
