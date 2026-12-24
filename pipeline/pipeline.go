@@ -149,6 +149,11 @@ func CompileFunctionWithOptions(f *ir.Function, target arch.Target, opts Options
 			return err
 		}
 		debugStage(opts, "GVN", f)
+		opt.LICM(f)
+		if err := verifyStructure("LICM", f, opts); err != nil {
+			return err
+		}
+		debugStage(opts, "LICM", f)
 		opt.MemoryOpt(f)
 		if err := verifyStructure("memory optimization", f, opts); err != nil {
 			return err
