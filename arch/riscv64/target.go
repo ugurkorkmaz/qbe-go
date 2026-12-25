@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/arch"
+	"github.com/ugurkorkmaz/qbe-go/ir"
 )
 
 // RISCV64Target is the concrete RISC-V 64-bit backend state.
@@ -15,9 +15,9 @@ type RISCV64Target struct {
 	SourceFile string    // source path used by debug line directives
 	Out        io.Writer // assembly sink; stdout when nil
 
-	currentGlobals   []string        // globals list used to resolve RSym references
-	pendingCmp       *ir.Instruction // comparison delayed for branch fusion
-	err              error           // first unsupported-opcode/data error
+	currentGlobals []string        // globals list used to resolve RSym references
+	pendingCmp     *ir.Instruction // comparison delayed for branch fusion
+	err            error           // first unsupported-opcode/data error
 }
 
 // Name returns the CLI target name: "riscv64" for Linux ELF mode.
@@ -40,11 +40,11 @@ func (t *RISCV64Target) RegName(r int) string {
 // used by the generic allocator and spiller.
 func (t *RISCV64Target) Registers() arch.RegConfig {
 	return arch.RegConfig{
-		GPRMask:       1<<32 - 1 &^ (1<<0), // x1-x31 allocatable, x0 hardwired
-		FPRMask:       ^uint64(1<<32 - 1),  // f0-f31 allocatable
-		CallerSaved:   (1<<5 - 1) << 5 | ^uint64(1<<32-1) &^ ((1<<5 - 1) << 5 | 1<<5), // x1-x4, x13-x31
-		CallArgs:      (1<<3 - 1) << 5,       // a0-a7 = x5-x12
-		CalleeSaved:   ((1<<10)-1)<<15 | (1<<5)-1, // s0-s11 (x8-x17) + ra (x1)
+		GPRMask:       1<<32 - 1&^(1<<0),                                  // x1-x31 allocatable, x0 hardwired
+		FPRMask:       ^uint64(1<<32 - 1),                                 // f0-f31 allocatable
+		CallerSaved:   (1<<5-1)<<5 | ^uint64(1<<32-1)&^((1<<5-1)<<5|1<<5), // x1-x4, x13-x31
+		CallArgs:      (1<<3 - 1) << 5,                                    // a0-a7 = x5-x12
+		CalleeSaved:   ((1<<10)-1)<<15 | (1 << 5) - 1,                     // s0-s11 (x8-x17) + ra (x1)
 		GPRAllocOrder: gprAllocOrder,
 		FPRAllocOrder: fprAllocOrder,
 		GPRSpillLimit: 32,

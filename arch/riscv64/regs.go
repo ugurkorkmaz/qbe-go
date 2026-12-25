@@ -16,11 +16,11 @@ const (
 	X2
 	X3
 	X4
-	X5 // a0
-	X6 // a1
-	X7 // a2
-	X8 // a3
-	X9 // a4
+	X5  // a0
+	X6  // a1
+	X7  // a2
+	X8  // a3
+	X9  // a4
 	X10 // a5
 	X11 // a6
 	X12 // a7
@@ -45,38 +45,38 @@ const (
 	X31 // t5
 
 	// FPR registers (f0-f31), starts at 32
-	V0 = iota + 32 // f0
-	V1 // f1
-	V2 // f2
-	V3 // f3
-	V4 // f4
-	V5 // f5
-	V6 // f6
-	V7 // f7
-	V8 // f8
-	V9 // f9
-	V10 // f10
-	V11 // f11
-	V12 // f12
-	V13 // f13
-	V14 // f14
-	V15 // f15
-	V16 // f16
-	V17 // f17
-	V18 // f18
-	V19 // f19
-	V20 // f20
-	V21 // f21
-	V22 // f22
-	V23 // f23
-	V24 // f24
-	V25 // f25
-	V26 // f26
-	V27 // f27
-	V28 // f28
-	V29 // f29
-	V30 // f30
-	V31 // f31
+	V0  = iota + 32 // f0
+	V1              // f1
+	V2              // f2
+	V3              // f3
+	V4              // f4
+	V5              // f5
+	V6              // f6
+	V7              // f7
+	V8              // f8
+	V9              // f9
+	V10             // f10
+	V11             // f11
+	V12             // f12
+	V13             // f13
+	V14             // f14
+	V15             // f15
+	V16             // f16
+	V17             // f17
+	V18             // f18
+	V19             // f19
+	V20             // f20
+	V21             // f21
+	V22             // f22
+	V23             // f23
+	V24             // f24
+	V25             // f25
+	V26             // f26
+	V27             // f27
+	V28             // f28
+	V29             // f29
+	V30             // f30
+	V31             // f31
 )
 
 var gprNames = []string{
@@ -114,11 +114,11 @@ func RegName(r int) string {
 // used by the generic allocator and spiller.
 func Registers() arch.RegConfig {
 	return arch.RegConfig{
-		GPRMask:       1<<32 - 1 &^ (1<<0), // x1-x31 allocatable, x0 hardwired
-		FPRMask:       ^uint64(1<<32 - 1),  // f0-f31 allocatable
-		CallerSaved:   (1<<5 - 1)<<5 | ^uint64(1<<32-1) &^ ((1<<5-1)<<5 | 1<<5), // x1-x4, x13-x31
-		CallArgs:      (1<<3 - 1) << 5,       // a0-a7 = x5-x12
-		CalleeSaved:   ((1<<10)-1)<<15 | (1<<5)-1, // s0-s11 (x16-x27?) + ra
+		GPRMask:       1<<32 - 1&^(1<<0),                                  // x1-x31 allocatable, x0 hardwired
+		FPRMask:       ^uint64(1<<32 - 1),                                 // f0-f31 allocatable
+		CallerSaved:   (1<<5-1)<<5 | ^uint64(1<<32-1)&^((1<<5-1)<<5|1<<5), // x1-x4, x13-x31
+		CallArgs:      (1<<3 - 1) << 5,                                    // a0-a7 = x5-x12
+		CalleeSaved:   ((1<<10)-1)<<15 | (1 << 5) - 1,                     // s0-s11 (x16-x27?) + ra
 		GPRAllocOrder: gprAllocOrder,
 		FPRAllocOrder: fprAllocOrder,
 		GPRSpillLimit: 32,

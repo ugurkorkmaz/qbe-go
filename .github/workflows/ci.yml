@@ -64,7 +64,7 @@ jobs:
       - name: Install riscv64 toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils-riscv64-linux-gnu gcc-riscv64-linux-gnu qemu-user-static
+          sudo apt-get install -y binutils-riscv64-linux-gnu gcc-riscv64-linux-gnu
       - name: Verify riscv64 toolchain
         run: test "$(go env GOARCH)" = "riscv64"
       - name: Build C QBE reference
