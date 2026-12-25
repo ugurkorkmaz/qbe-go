@@ -18,6 +18,7 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
+	"github.com/ugurkorkmaz/qbe-go/arch/riscv64"
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
@@ -30,13 +31,16 @@ func Target() arch.Target {
 	if runtime.GOARCH == "amd64" {
 		return &amd64.AMD64Target{}
 	}
-	apple := runtime.GOOS == "darwin"
 	switch os.Getenv("QBE_TARGET") {
+	case "riscv64_linux":
+		return &riscv64.RISCV64Target{}
 	case "arm64_apple":
-		apple = true
+		apple := runtime.GOOS == "darwin"
+		return &arm64.ARM64Target{Apple: apple}
 	case "arm64", "arm64_linux":
-		apple = false
+		return &arm64.ARM64Target{Apple: runtime.GOOS == "darwin"}
 	}
+	apple := runtime.GOOS == "darwin"
 	return &arm64.ARM64Target{Apple: apple}
 }
 
