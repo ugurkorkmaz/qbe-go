@@ -73,7 +73,7 @@ func (t *RISCV64Target) Emit(f *ir.Function, globals []string) error {
 		// Restore in reverse order
 		for i := len(f.CalleeSaved) - 1; i >= 0; i-- {
 			reg := f.CalleeSaved[i]
-			fmt.Fprintf(t.w(), "\tlw %s, %d(sp)\n", t.RegName(reg), 8+i*8)
+			fmt.Fprintf(t.w(), "\tlw %s, %d(sp)\n", t.RegName(reg), stackSize-8-(i+1)*8)
 		}
 		fmt.Fprintf(t.w(), "\tlw ra, %d(sp)\n", stackSize-8)
 		fmt.Fprintf(t.w(), "\taddi sp, sp, %d\n", stackSize)
@@ -470,7 +470,7 @@ func (t *RISCV64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, st
 			// Restore in reverse order
 			for i := len(f.CalleeSaved) - 1; i >= 0; i-- {
 				reg := f.CalleeSaved[i]
-				fmt.Fprintf(t.w(), "\tlw %s, %d(sp)\n", t.RegName(reg), 8+i*8)
+				fmt.Fprintf(t.w(), "\tlw %s, %d(sp)\n", t.RegName(reg), stackSize-8-(i+1)*8)
 			}
 			fmt.Fprintf(t.w(), "\tlw ra, %d(sp)\n", stackSize-8)
 			fmt.Fprintf(t.w(), "\taddi sp, sp, %d\n", stackSize)
