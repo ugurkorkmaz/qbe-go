@@ -14,6 +14,7 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
+	"github.com/ugurkorkmaz/qbe-go/arch/riscv64"
 	"github.com/ugurkorkmaz/qbe-go/ir"
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
@@ -128,6 +129,14 @@ func runE(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 				t.SourceFile = inputPath
 			}
 		}
+	case *riscv64.RISCV64Target:
+		t.Out = &asm
+		if debugLines {
+			t.Debug = true
+			if inputPath != "-" {
+				t.SourceFile = inputPath
+			}
+		}
 	}
 
 	opts := pipeline.Options{DisableOptimizations: optLevel == "0"}
@@ -156,6 +165,8 @@ func newTarget(name string) (arch.Target, error) {
 		return &arm64.ARM64Target{Apple: true}, nil
 	case "amd64", "amd64_sysv":
 		return &amd64.AMD64Target{}, nil
+	case "riscv64":
+		return &riscv64.RISCV64Target{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported target %q (use -targets)", name)
 	}
@@ -179,6 +190,7 @@ func printTargets(w io.Writer) {
 	fmt.Fprintln(w, "arm64        Linux ARM64 (ELF/AAPCS64)")
 	fmt.Fprintln(w, "amd64        Linux x86_64 (ELF/System V)")
 	fmt.Fprintln(w, "amd64_sysv   alias for amd64")
+	fmt.Fprintln(w, "riscv64      Linux RISC-V 64-bit (ELF/RV64IMAFD)")
 }
 
 func readInput(path string, stdin io.Reader) ([]byte, error) {
