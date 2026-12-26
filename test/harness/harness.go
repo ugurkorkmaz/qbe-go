@@ -108,14 +108,18 @@ func Run(t testing.TB, asm []byte, stdin string) (string, int) {
 
 	target := Target()
 	cc := "cc"
+	ccArgs := []string{"-g"}
 	_, isCrossRISCV := target.(*riscv64.RISCV64Target)
 	if isCrossRISCV && runtime.GOARCH != "riscv64" {
 		cc = "riscv64-linux-gnu-gcc"
+		// Link statically: qemu-riscv64 is started without a guest sysroot,
+		// so a dynamic RISC-V loader cannot be found.
+		ccArgs = append(ccArgs, "-static")
 	}
 
 	ccCtx, ccCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer ccCancel()
-	ccCmd := exec.CommandContext(ccCtx, cc, "-g", "-o", exePath, asmPath)
+	ccCmd := exec.CommandContext(ccCtx, cc, append(ccArgs, "-o", exePath, asmPath)...)
 	if out, err := limitedRun(ccCtx, ccCmd); err != nil {
 		t.Fatalf("link failed: %v\n%s", err, out)
 	}

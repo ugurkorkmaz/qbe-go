@@ -18,6 +18,7 @@ type RISCV64Target struct {
 	currentGlobals []string        // globals list used to resolve RSym references
 	pendingCmp     *ir.Instruction // comparison delayed for branch fusion
 	err            error           // first unsupported-opcode/data error
+	abiErr         error           // first unsupported ABI shape, set by ABI0
 }
 
 // Name returns the CLI target name: "riscv64" for Linux ELF mode.
@@ -36,15 +37,26 @@ func (t *RISCV64Target) RegName(r int) string {
 	return fmt.Sprintf("reg%d", r)
 }
 
-// Registers returns the RISC-V 64-bit RV64IMAFD register configuration
-// used by the generic allocator and spiller.
+// Registers returns the RISC-V 64-bit register configuration used by the
+// generic allocator and spiller.
+//
+// Allocatable GPRs are t0-t5 (x5-x7, x28-x30), a0-a7 (x10-x17), and
+// s0-s11 (x8-x9, x18-x27). x0 (zero), x1 (ra), x2 (sp), x3 (gp), x4 (tp),
+// and x31 (t6, reserved as the emitter's scratch register for immediates)
+// are never allocated.
 func (t *RISCV64Target) Registers() arch.RegConfig {
+	const (
+		callerSaved = 1<<5 | 1<<6 | 1<<7 | 1<<28 | 1<<29 | 1<<30 | (1<<8-1)<<10
+		callArgs    = (1<<8 - 1) << 10
+		calleeSaved = 1<<8 | 1<<9 | (1<<10-1)<<18
+		allocGPR    = callerSaved | calleeSaved
+	)
 	return arch.RegConfig{
-		GPRMask:       1<<32 - 1&^(1<<0),                                  // x1-x31 allocatable, x0 hardwired
-		FPRMask:       ^uint64(1<<32 - 1),                                 // f0-f31 allocatable
-		CallerSaved:   (1<<5-1)<<5 | ^uint64(1<<32-1)&^((1<<5-1)<<5|1<<5), // x1-x4, x13-x31
-		CallArgs:      (1<<3 - 1) << 5,                                    // a0-a7 = x5-x12
-		CalleeSaved:   ((1<<10)-1)<<15 | (1 << 5) - 1,                     // s0-s11 (x8-x17) + ra (x1)
+		GPRMask:       allocGPR,
+		FPRMask:       ^uint64(1<<32 - 1), // f0-f31 allocatable
+		CallerSaved:   callerSaved | 1<<1,
+		CallArgs:      callArgs,
+		CalleeSaved:   calleeSaved,
 		GPRAllocOrder: gprAllocOrder,
 		FPRAllocOrder: fprAllocOrder,
 		GPRSpillLimit: 32,
@@ -54,11 +66,12 @@ func (t *RISCV64Target) Registers() arch.RegConfig {
 	}
 }
 
+// gprAllocOrder prefers caller-saved temporaries and argument registers so
+// that short-lived values do not force callee-saved spills.
 var gprAllocOrder = []int{
-	5, 6, 7, 4, 3, 2, 1, 0, // argument regs first (reversed for preference)
-	8, 9, 10, 11, 12, 13, 14, 15, 16, 17, // s0-s7
-	18, 19, 20, 21, 22, 23, 24, 25, 26, 27, // s8-t6 or others
-	28, 29, 30, 31,
+	5, 6, 7, 28, 29, 30,
+	10, 11, 12, 13, 14, 15, 16, 17,
+	8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
 }
 
 var fprAllocOrder = []int{
@@ -71,12 +84,6 @@ var fprAllocOrder = []int{
 // Simplify applies target-specific peepholes before generic optimization
 // and register allocation.
 func (t *RISCV64Target) Simplify(f *ir.Function) {
-}
-
-// ABI0 lowers calls, returns, parameters, and stack arguments to the
-// target calling convention. It runs before register allocation.
-func (t *RISCV64Target) ABI0(f *ir.Function) {
-	// Minimal ABI0 implementation
 }
 
 // w returns the configured output or stdout.

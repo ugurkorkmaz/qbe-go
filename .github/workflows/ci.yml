@@ -51,8 +51,14 @@ jobs:
           QBE_RUNTIME: "1"
         run: go test -count=1 ./test/... -timeout 400s
 
+  # RV64 support is STAGED and LIMITED. This job runs only TestRiscv64Smoke:
+  # scalar integer args/returns, direct calls, integer arithmetic, and one
+  # conditional branch, assembled, linked, and run under qemu-riscv64.
+  # Remaining cproc fixtures and the full suite are NOT claimed for RV64 yet;
+  # they stay on the amd64/arm64 jobs. Do not widen this job without
+  # extending the backend first.
   linux-riscv64:
-    name: Test (Linux riscv64)
+    name: Test (Linux riscv64, staged smoke)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -81,27 +87,10 @@ jobs:
           make -C "$RUNNER_TEMP/qbe-1.3" -j2 CFLAGS="-std=c99 -O2 -Wall -Wextra -Wpedantic"
       - name: Build qbe-go
         run: go build -o "$RUNNER_TEMP/qbe-go" ./cmd/qbe-go
-      - name: Build cproc for riscv64
+      - name: RV64 staged smoke test
         env:
-          CPROC_SHA: d1c53ddf56571573a7025324c8dd5c6d547a4d1f
-        run: |
-          curl -fsSL "https://github.com/michaelforney/cproc/archive/$CPROC_SHA.tar.gz" -o "$RUNNER_TEMP/cproc.tar.gz"
-          mkdir -p "$RUNNER_TEMP/cproc"
-          tar -xzf "$RUNNER_TEMP/cproc.tar.gz" -C "$RUNNER_TEMP/cproc" --strip-components=1
-          cd "$RUNNER_TEMP/cproc"
-          ./configure --with-qbe=qbe --host=riscv64-linux-gnu
-          make -j2
-      - name: cproc integration
-        env:
-          CPROC: ${{ runner.temp }}/cproc/cproc
-          CPROC_SOURCE: ${{ runner.temp }}/cproc
           QBE_TARGET: "riscv64_linux"
-        run: go test -count=1 ./test/cproc -v
-      - name: Compile and assemble tests
-        env:
-          QBE_RUNTIME: "1"
-          QBE_TARGET: "riscv64_linux"
-        run: go test -count=1 ./... -timeout 400s
+        run: go test -count=1 ./... -run '^TestRiscv64Smoke$' -v -timeout 120s
       - name: Vet
         run: go vet ./...
       - name: Check formatting
