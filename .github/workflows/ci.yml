@@ -64,7 +64,8 @@ jobs:
       - name: Install riscv64 toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils-riscv64-linux-gnu gcc-riscv64-linux-gnu qemu-user
+          sudo apt-get install -y binutils-riscv64-linux-gnu gcc-riscv64-linux-gnu qemu-user \
+            gcc-multilib libc6-dev-i386
       - name: Verify riscv64 toolchain
         run: riscv64-linux-gnu-gcc --version
       - name: Register binfmt_misc for riscv64
