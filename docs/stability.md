@@ -43,7 +43,7 @@ The following are not public API:
 - `cmd/qbe-go` and `cmd/qbe-dev`: command-line programs; their flags and output
   are documented in the README and command help, but their Go packages are not
   importable APIs.
-- `bench/`: benchmarks, not a supported library surface.
+- `test/bench/`: benchmarks, not a supported library surface.
 - `test/`, `test/*`: test harnesses, generated test corpora, and test-only
   frontends. They may change without notice.
 - Generated assembly text is not a stable API. The compiler aims for correct,

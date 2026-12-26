@@ -1,13 +1,16 @@
 # Testing
 
 QBE-Go separates compilation checks from execution. The default `go test ./...`
-path never runs generated binaries; runtime tests are opt-in and resource
-limited.
+path compiles and assembles the corpus without running it, but some platform
+tests run binaries they build. Runtime tests are opt-in and resource limited.
+
+The Makefile is the canonical command list. Run `make help` for every suite,
+its prerequisites, and the CI job that runs it.
 
 ## Default tests: compile and assemble only
 
 ```sh
-go test -count=1 ./...
+make test          # go test -count=1 ./...
 ```
 
 This:
@@ -19,13 +22,19 @@ This:
 - Assembles it with `cc -c` and a 20-second timeout.
 - Does not execute the resulting object or binary.
 
+The platform tests in `test/amd64` (Linux x86-64) and `test/arm64` (Darwin and
+Linux ARM64) are not gated by `QBE_RUNTIME`. They build small programs with `cc`
+and execute them as part of `go test ./...`.
+
 This is the safe default for CI and local development. If no C compiler is
-available, tests that need `cc` are skipped.
+available, tests that need `cc` are skipped under `go test`. The `make` targets
+that need `cc` stop with an error instead.
 
 ## Runtime tests: opt-in and limited
 
 ```sh
-QBE_RUNTIME=1 go test -count=1 ./test/... -timeout 400s
+make test-runtime                  # ./test/..., 400s timeout
+make test-runtime-corpus           # ./test only: the upstream corpus
 ```
 
 This executes **57 generated binaries** from the shared corpus, plus extra
@@ -38,7 +47,7 @@ Use `QBE_TARGET` to force a target when the host default is not the one you
 want to test:
 
 ```sh
-QBE_RUNTIME=1 QBE_TARGET=arm64 go test -count=1 ./test/... -timeout 400s
+make test-runtime QBE_TARGET=arm64
 ```
 
 ## Corpus notes
@@ -79,7 +88,7 @@ The repository also contains generated tests under `test/`:
 The default suite compiles and assembles these cases. Execution is opt-in:
 
 ```sh
-QBE_RUNTIME=1 go test -count=1 ./test/semantic ./test/differential ./test/regalloc ./test/abi -v
+make test-generated
 ```
 
 ## cproc integration
@@ -89,12 +98,13 @@ QBE-Go, then assembles, links, and runs the result. It is an opt-in external
 integration suite because cproc is a separate C compiler:
 
 ```sh
-CPROC=/path/to/cproc/cproc CPROC_SOURCE=/path/to/cproc \
-  go test -count=1 ./test/cproc -v
+make test-cproc CPROC_SRC=/path/to/cproc
+# or: make test-cproc CPROC=/path/to/cproc/cproc CPROC_SOURCE=/path/to/cproc
 ```
 
-`cproc-qbe` must be next to the `cproc` binary. `CPROC_SOURCE` is optional and
-adds cproc's golden `.qbe` outputs to the compile-only corpus. CI builds the
+`cproc-qbe` must be next to the `cproc` binary. `CPROC_SOURCE` adds cproc's
+golden `.qbe` outputs to the compile-only corpus. `go test` skips that part
+when it is unset; `make test-cproc` requires both variables. CI builds the
 pinned cproc commit and runs the suite on Linux x86-64 and Linux ARM64. The
 runtime suite covers arithmetic, control flow, structs, bitfields, floats,
 varargs, function pointers, VLAs, TLS, global initializers, and libc string
@@ -109,15 +119,23 @@ functions, loops, globals, and sub-word return types; QBE-Go compiles it, a C
 driver links against it, and the result runs.
 
 ```sh
-HAREC=/path/to/harec/.bin/harec go test -count=1 ./test/harec -v
+make test-harec HAREC=/path/to/harec/.bin/harec
 ```
 
 The complete Hare test suite is also runnable against the QBE-Go CLI:
 
 ```sh
-go build -o /tmp/qbe-go ./cmd/qbe-go
-make -C /path/to/harec check QBE=/tmp/qbe-go
+make build-qbe-go QBE_GO=/tmp/qbe-go
+make test-harec-full HAREC_SRC=/path/to/harec QBE_GO=/tmp/qbe-go
 ```
+
+## Staged RV64 smoke
+
+`make test-rv64-smoke` runs only `TestRiscv64Smoke` with
+`QBE_TARGET=riscv64_linux`. It covers scalar integer args/returns, direct calls,
+integer arithmetic, and one conditional branch, run under `qemu-riscv64`. It
+needs Linux, `riscv64-linux-gnu-gcc`, and `qemu-riscv64`. It does not claim full
+RV64 support; cproc and the full Hare suite do not run for RV64.
 
 CI builds a pinned harec revision and runs both the focused integration test and
 the full 39-test Hare suite on Linux AMD64 and Linux ARM64. Both architectures
@@ -145,9 +163,10 @@ Use `bfc -S` to emit QBE SSA instead of assembly. See
 API and instructions for adding another language.
 
 ```sh
-go test ./test/frontends/...
-QBE_RUNTIME=1 go test ./test/frontends -run TestFrontendRuntime -v
+make test-frontends
 ```
+
+Both the compile and runtime checks require an arm64 host.
 
 ## Fuzzing
 
@@ -155,8 +174,8 @@ The parser and the full SSA-to-assembly pipeline have fuzz targets. Normal
 `go test ./...` runs their seed corpus; active fuzzing is opt-in:
 
 ```sh
-go test ./parser -run '^$' -fuzz '^FuzzParse$' -fuzztime=30s
-go test ./pipeline -run '^$' -fuzz '^FuzzCompileSSA$' -fuzztime=30s
+make fuzz-smoke      # 10s per target
+make fuzz-campaign   # 5m per target, the nightly length
 ```
 
 The pipeline target covers parsing, SSA analyses, optimization, spilling, ABI
@@ -171,8 +190,7 @@ A separate nightly workflow runs five-minute fuzz sessions for both targets.
 Coverage is collected in CI for the platform-independent test suite:
 
 ```sh
-go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
-go tool cover -func=coverage.out
+make coverage        # coverage-profile, then coverage-summary
 ```
 
 The CI workflow uploads `coverage.out` as an artifact.
@@ -181,7 +199,8 @@ The CI workflow uploads `coverage.out` as an artifact.
 
 The workflow in `.github/workflows/ci.yml` runs on pull requests and manual
 dispatch, not on post-merge `main` pushes. Main uses a ruleset that requires a
-pull request and all five checks before merge:
+pull request before merge. Required status checks are configured in GitHub,
+not in this repository. The workflow has six jobs:
 
 - **macOS arm64:** trusted same-repository PRs (`OWNER`, `MEMBER`, or
   `COLLABORATOR`) run on a self-hosted Apple-silicon runner; fork and bot PRs
@@ -189,6 +208,8 @@ pull request and all five checks before merge:
   compile/assemble suite, a benchmark smoke run, the performance budget, and the
   opt-in runtime suites. The self-hosted runner still runs as the host user; use
   a dedicated user or VM if stronger isolation is required.
+- **Linux riscv64 (staged):** `make test-rv64-smoke` only, plus vet and formatting.
+  This is not full RV64 support.
 - **Linux build:** `go vet`, the platform-independent suite, AMD64 compile/
   assemble tests, cproc integration, and the full Hare suite, plus the opt-in
   upstream runtime corpus on x86-64 and the AMD64 size budget.
@@ -203,16 +224,14 @@ No secrets are required. The cproc and harec jobs download pinned public source
 archives and build them with the host C compiler. All GitHub Actions are pinned
 to commit SHAs.
 
-The same checks are available through the developer CLI:
+`make test-all` runs the full suite on a Linux host in a fixed order. It checks
+its external prerequisites first and fails before running anything if one is
+missing. It excludes the staged RV64 smoke, fuzzing, coverage, and budgets,
+which have their own targets.
 
-```sh
-go vet ./...
-go run ./cmd/qbe-dev test
-go run ./cmd/qbe-dev test -runtime
-```
-
-`qbe-dev test` runs the unit/compile suite; `-runtime` adds the opt-in
-execution suite. The raw `go test` commands remain available for focused runs.
+`go run ./cmd/qbe-dev test` runs `go test ./...`. With `-runtime`, it also runs
+`./test/...` with `QBE_RUNTIME=1`. It does not run the cproc, harec, web, fuzz,
+or budget suites. The raw `go test` commands remain available for focused runs.
 
 ## Releases
 
@@ -230,23 +249,12 @@ The current release is **v0.18.0**.
 Common commands:
 
 ```sh
-# Format
-gofmt -w .
-
-# Static checks
-go vet ./...
-
-# Safe compile/assemble suite
-go test -count=1 ./...
-
-# Opt-in runtime suite
-QBE_RUNTIME=1 go test -count=1 ./test -run TestOriginalRuntime -timeout 300s
-
-# Benchmarks
-go test ./bench -bench . -benchmem -count=3
-
-# Performance budget against a local C QBE
-go run ./cmd/qbe-dev bench budget -qbe /path/to/qbe
+make fmt                          # gofmt -w .
+make vet                          # static checks
+make test                         # compile/assemble suite
+make test-runtime                 # opt-in runtime suite
+make bench                        # benchmarks
+make perf-budget QBE_C=/path/to/qbe
 ```
 
 When adding or changing a feature:

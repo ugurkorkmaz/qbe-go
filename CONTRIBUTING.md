@@ -39,7 +39,7 @@ Run benchmarks and the performance budget if your change affects code
 generation:
 
 ```sh
-go test ./bench -bench . -benchmem -count=3
+go test ./test/bench -bench . -benchmem -count=3
 go run ./cmd/qbe-dev bench budget -qbe /path/to/qbe
 ```
 

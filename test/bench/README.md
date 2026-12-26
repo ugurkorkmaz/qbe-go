@@ -3,7 +3,7 @@
 Compile-time benchmarks use the same phases as the CLI:
 
 ```sh
-go test ./bench -bench . -benchmem
+make bench                              # go test ./test/bench -bench . -benchmem
 ```
 
 Representative results on an Apple M1 (darwin/arm64), Go 1.27:
@@ -17,7 +17,7 @@ BenchmarkCompileBF99-8     10520000 ns/op 6358000 B/op  39680 allocs/op
 BenchmarkCompileBFMandel-8 51300000 ns/op 25973000 B/op 169392 allocs/op
 ```
 
-Runtime behavior is covered by the opt-in harness in `../test`:
+Runtime behavior is covered by the opt-in harness in the parent `test` package:
 
 ```sh
 QBE_RUNTIME=1 go test ./test -run TestOriginalRuntime -v
@@ -30,7 +30,7 @@ go run ./cmd/qbe-dev bench budget -qbe /path/to/qbe
 ```
 
 This compares corpus `.text` size and compile work with C QBE and fails when a
-ceiling is exceeded. See `../docs/performance.md` for the default budgets and
+ceiling is exceeded. See `../../docs/performance.md` for the default budgets and
 the CI integration.
 
 The benchmark workloads used during optimization were:

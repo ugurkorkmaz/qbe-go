@@ -1,5 +1,5 @@
 // Package bench contains compile-time benchmarks for the backend pipeline.
-// Runtime behavior is covered by the opt-in test harness in ../test.
+// Runtime behavior is covered by the opt-in test harness in the parent test package.
 package bench
 
 import (
@@ -35,7 +35,7 @@ export function w $gvnloop(w %n) {
 
 func readTest(tb testing.TB, name string) string {
 	tb.Helper()
-	data, err := os.ReadFile("../test/" + name)
+	data, err := os.ReadFile("../" + name)
 	if err != nil {
 		tb.Fatal(err)
 	}

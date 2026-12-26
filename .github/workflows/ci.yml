@@ -37,19 +37,19 @@ jobs:
           tar -xJf "$RUNNER_TEMP/qbe.tar.xz" -C "$RUNNER_TEMP"
           make -C "$RUNNER_TEMP/qbe-1.3" -j2 CFLAGS="-std=c99 -O2 -Wall -Wextra -Wpedantic"
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: make fmt-check
       - name: Vet
-        run: go vet ./...
+        run: make vet
       - name: Compile and assemble tests
-        run: go test -count=1 ./...
+        run: make test
       - name: Benchmark smoke
-        run: go test ./bench -run '^$' -bench . -benchtime=1x
+        run: make bench-smoke
       - name: Performance budget
-        run: go run ./cmd/qbe-dev bench budget -qbe "$RUNNER_TEMP/qbe-1.3/qbe" -iters 9
+        run: make perf-budget QBE_C="$RUNNER_TEMP/qbe-1.3/qbe"
       - name: Runtime tests
         env:
           QBE_RUNTIME: "1"
-        run: go test -count=1 ./test/... -timeout 400s
+        run: make test-runtime
 
   # RV64 support is STAGED and LIMITED. This job runs only TestRiscv64Smoke:
   # scalar integer args/returns, direct calls, integer arithmetic, and one
@@ -86,15 +86,15 @@ jobs:
           tar -xJf "$RUNNER_TEMP/qbe.tar.xz" -C "$RUNNER_TEMP"
           make -C "$RUNNER_TEMP/qbe-1.3" -j2 CFLAGS="-std=c99 -O2 -Wall -Wextra -Wpedantic"
       - name: Build qbe-go
-        run: go build -o "$RUNNER_TEMP/qbe-go" ./cmd/qbe-go
+        run: make build-qbe-go QBE_GO="$RUNNER_TEMP/qbe-go"
       - name: RV64 staged smoke test
         env:
           QBE_TARGET: "riscv64_linux"
-        run: go test -count=1 ./... -run '^TestRiscv64Smoke$' -v -timeout 120s
+        run: make test-rv64-smoke
       - name: Vet
-        run: go vet ./...
+        run: make vet
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: make fmt-check
 
   linux-arm64:
     name: Test (Linux arm64)
@@ -124,7 +124,7 @@ jobs:
         env:
           CPROC: ${{ runner.temp }}/cproc/cproc
           CPROC_SOURCE: ${{ runner.temp }}/cproc
-        run: go test -count=1 ./test/cproc -v
+        run: make test-cproc
       - name: Build harec
         env:
           HAREC_SHA: 2a2e6f3559af6b0f187455a1b74fada2c84730ba
@@ -142,27 +142,22 @@ jobs:
       - name: harec integration
         env:
           HAREC: ${{ runner.temp }}/harec/.bin/harec
-        run: go test -count=1 ./test/harec -v
+        run: make test-harec
       - name: Build qbe-go for Hare
-        run: go build -o "$RUNNER_TEMP/qbe-go" ./cmd/qbe-go
+        run: make build-qbe-go QBE_GO="$RUNNER_TEMP/qbe-go"
       - name: Hare full test suite
-        run: |
-          case "$(uname -m)" in
-            aarch64|arm64) arch=aarch64 ;;
-            *) arch=x86_64 ;;
-          esac
-          make -C "$RUNNER_TEMP/harec" check QBE="$RUNNER_TEMP/qbe-go" ARCH="$arch"
+        run: make test-harec-full HAREC_SRC="$RUNNER_TEMP/harec" QBE_GO="$RUNNER_TEMP/qbe-go"
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: make fmt-check
       - name: Vet
-        run: go vet ./...
+        run: make vet
       - name: Compile and assemble tests
-        run: go test -count=1 ./...
+        run: make test
       - name: Runtime tests
         env:
           QBE_RUNTIME: "1"
           QBE_TARGET: "arm64"
-        run: go test -count=1 ./test/... -timeout 400s
+        run: make test-runtime
 
   fuzz-smoke:
     name: Fuzz smoke
@@ -175,9 +170,9 @@ jobs:
           cache: true
           cache-dependency-path: go.mod
       - name: Parser fuzzing
-        run: go test ./parser -run '^$' -fuzz '^FuzzParse$' -fuzztime=10s
+        run: make fuzz-parse
       - name: Pipeline fuzzing
-        run: go test ./pipeline -run '^$' -fuzz '^FuzzCompileSSA$' -fuzztime=10s
+        run: make fuzz-pipeline
 
   coverage:
     name: Coverage
@@ -190,9 +185,9 @@ jobs:
           cache: true
           cache-dependency-path: go.mod
       - name: Tests with coverage
-        run: go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+        run: make coverage-profile
       - name: Coverage summary
-        run: go tool cover -func=coverage.out
+        run: make coverage-summary
       - name: Upload coverage profile
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -234,7 +229,7 @@ jobs:
         env:
           CPROC: ${{ runner.temp }}/cproc/cproc
           CPROC_SOURCE: ${{ runner.temp }}/cproc
-        run: go test -count=1 ./test/cproc -v
+        run: make test-cproc
       - name: Build harec
         env:
           HAREC_SHA: 2a2e6f3559af6b0f187455a1b74fada2c84730ba
@@ -252,27 +247,22 @@ jobs:
       - name: harec integration
         env:
           HAREC: ${{ runner.temp }}/harec/.bin/harec
-        run: go test -count=1 ./test/harec -v
+        run: make test-harec
       - name: Build qbe-go for Hare
-        run: go build -o "$RUNNER_TEMP/qbe-go" ./cmd/qbe-go
+        run: make build-qbe-go QBE_GO="$RUNNER_TEMP/qbe-go"
       - name: Hare full test suite
-        run: |
-          case "$(uname -m)" in
-            aarch64|arm64) arch=aarch64 ;;
-            *) arch=x86_64 ;;
-          esac
-          make -C "$RUNNER_TEMP/harec" check QBE="$RUNNER_TEMP/qbe-go" ARCH="$arch"
+        run: make test-harec-full HAREC_SRC="$RUNNER_TEMP/harec" QBE_GO="$RUNNER_TEMP/qbe-go"
       - name: Vet
-        run: go vet ./...
+        run: make vet
       - name: Tests
-        run: go test -count=1 ./...
+        run: make test
       - name: Build WASM playground
-        run: go run ./cmd/qbe-dev playground -out web
+        run: make web-build
       - name: Smoke test WASM playground
-        run: node web/smoke_test.js
+        run: make web-smoke
       - name: AMD64 runtime corpus
         env:
           QBE_RUNTIME: "1"
-        run: go test -count=1 ./test -timeout 400s
+        run: make test-runtime-corpus
       - name: Size budget
-        run: go run ./cmd/qbe-dev bench budget -qbe "$RUNNER_TEMP/qbe-1.3/qbe" -skip-time
+        run: make size-budget QBE_C="$RUNNER_TEMP/qbe-1.3/qbe"

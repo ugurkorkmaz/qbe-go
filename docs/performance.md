@@ -49,10 +49,10 @@ size-only check (`-skip-time`) because shared-runner timing is less stable.
 Override any ceiling with `-max-size`, `-max-normal`, `-max-bf99`, or
 `-max-bfmandel`; use `-skip-size` or `-skip-time` for focused runs.
 
-The Go microbenchmarks are in `bench/`:
+The Go microbenchmarks are in `test/bench/`:
 
 ```sh
-go test ./bench -bench . -benchmem
+go test ./test/bench -bench . -benchmem
 ```
 
 ## Code size

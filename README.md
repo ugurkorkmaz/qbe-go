@@ -176,7 +176,7 @@ go test ./...
 QBE_RUNTIME=1 go test -count=1 ./test/... -timeout 400s
 
 # Compile-time benchmarks.
-go test ./bench -bench . -benchmem
+go test ./test/bench -bench . -benchmem
 ```
 
 ---
@@ -378,7 +378,7 @@ commands, fuzzing, and the CI/release workflow.
 
 ## Benchmarks
 
-The `bench/` package measures parsing and the full compile pipeline. The
+The `test/bench/` package measures parsing and the full compile pipeline. The
 developer CLI compares QBE-Go against a C QBE binary without shell helpers:
 
 ```sh
@@ -449,7 +449,7 @@ gofmt -w .
 go vet ./...
 go test -count=1 ./...
 QBE_RUNTIME=1 go test -count=1 ./test/... -timeout 400s
-go test ./bench -bench . -benchmem -count=3
+go test ./test/bench -bench . -benchmem -count=3
 ```
 
 `qbe-dev` wraps the common workflows:

@@ -217,7 +217,7 @@ instead of a partially correct instruction sequence.
 | `test/abi/` | Generated register/stack/mixed-class ABI conformance tests. |
 | `test/frontends/` | Test-only language frontends and their shared harness. |
 | `examples/` | Small demo inputs such as the one-command hello program. |
-| `bench/` | Compile-time benchmarks. |
+| `test/bench/` | Compile-time benchmarks. |
 | `util/` | Small shared utilities, including bitsets. |
 
 ### Package map
