@@ -51,6 +51,51 @@ jobs:
           QBE_RUNTIME: "1"
         run: go test -count=1 ./test/... -timeout 400s
 
+  # RV64 support is STAGED and LIMITED. This job runs only TestRiscv64Smoke:
+  # scalar integer args/returns, direct calls, integer arithmetic, and one
+  # conditional branch, assembled, linked, and run under qemu-riscv64.
+  # Remaining cproc fixtures and the full suite are NOT claimed for RV64 yet;
+  # they stay on the amd64/arm64 jobs. Do not widen this job without
+  # extending the backend first.
+  linux-riscv64:
+    name: Test (Linux riscv64, staged smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.mod
+      - name: Install riscv64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils-riscv64-linux-gnu gcc-riscv64-linux-gnu qemu-user-binfmt \
+            libc6-dev-i386
+      - name: Verify riscv64 toolchain
+        run: riscv64-linux-gnu-gcc --version
+      - name: Register binfmt_misc for riscv64
+        run: sudo update-binfmts --enable qemu-riscv64 || true
+      - name: Build C QBE reference
+        env:
+          QBE_SHA256: d587905d620dc5e1d2bfa7c2cc642b9b837aa89a3188c6e37b53d756cf66e320
+        run: |
+          set -euo pipefail
+          curl -fsSL https://c9x.me/compile/release/qbe-1.3.tar.xz -o "$RUNNER_TEMP/qbe.tar.xz"
+          echo "$QBE_SHA256  $RUNNER_TEMP/qbe.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/qbe.tar.xz" -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP/qbe-1.3" -j2 CFLAGS="-std=c99 -O2 -Wall -Wextra -Wpedantic"
+      - name: Build qbe-go
+        run: go build -o "$RUNNER_TEMP/qbe-go" ./cmd/qbe-go
+      - name: RV64 staged smoke test
+        env:
+          QBE_TARGET: "riscv64_linux"
+        run: go test -count=1 ./... -run '^TestRiscv64Smoke$' -v -timeout 120s
+      - name: Vet
+        run: go vet ./...
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+
   linux-arm64:
     name: Test (Linux arm64)
     runs-on: ubuntu-24.04-arm

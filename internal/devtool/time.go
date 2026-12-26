@@ -16,9 +16,15 @@ type compileSample struct {
 	cpu  time.Duration
 }
 
-func runCompileSample(c *Config, bin, target, src string) (compileSample, error) {
+// goCompileEnv pins the Go compiler child to one P. CPU time is measured for
+// the whole child process, including Go runtime and GC threads, while C QBE is
+// single-threaded; a single P keeps the two CPU measurements comparable.
+var goCompileEnv = []string{"GOMAXPROCS=1"}
+
+func runCompileSample(c *Config, bin, target, src string, env ...string) (compileSample, error) {
 	cmd := exec.Command(bin, "-t", target, "-o", os.DevNull, src)
 	cmd.Dir = c.Root
+	cmd.Env = append(os.Environ(), env...)
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -68,7 +74,7 @@ func measureCompile(c *Config, bin, target, src string, warmup, rounds int) (tim
 // wall/CPU sample for each backend.
 func measureCompilePair(c *Config, src string, warmup, rounds int) (compileSample, compileSample, error) {
 	for i := 0; i < warmup; i++ {
-		if _, err := runCompileSample(c, c.QbeGo, c.Target, src); err != nil {
+		if _, err := runCompileSample(c, c.QbeGo, c.Target, src, goCompileEnv...); err != nil {
 			return compileSample{}, compileSample{}, err
 		}
 		if _, err := runCompileSample(c, c.QbeC, c.CTarget, src); err != nil {
@@ -79,7 +85,7 @@ func measureCompilePair(c *Config, src string, warmup, rounds int) (compileSampl
 	cSamples := make([]compileSample, 0, rounds)
 	for i := 0; i < rounds; i++ {
 		if i%2 == 0 {
-			g, err := runCompileSample(c, c.QbeGo, c.Target, src)
+			g, err := runCompileSample(c, c.QbeGo, c.Target, src, goCompileEnv...)
 			if err != nil {
 				return compileSample{}, compileSample{}, err
 			}
@@ -94,7 +100,7 @@ func measureCompilePair(c *Config, src string, warmup, rounds int) (compileSampl
 			if err != nil {
 				return compileSample{}, compileSample{}, err
 			}
-			g, err := runCompileSample(c, c.QbeGo, c.Target, src)
+			g, err := runCompileSample(c, c.QbeGo, c.Target, src, goCompileEnv...)
 			if err != nil {
 				return compileSample{}, compileSample{}, err
 			}

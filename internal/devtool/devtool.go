@@ -156,6 +156,8 @@ func defaultTarget() (string, error) {
 		return "arm64", nil
 	case "linux/amd64":
 		return "amd64", nil
+	case "linux/riscv64":
+		return "riscv64", nil
 	default:
 		return "", fmt.Errorf("no default QBE-Go target for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -177,6 +179,8 @@ func (c *Config) requireNative() error {
 		native = "arm64"
 	case "linux/amd64":
 		native = "amd64"
+	case "linux/riscv64":
+		native = "riscv64"
 	}
 	if c.Target != native {
 		return fmt.Errorf("target %q cannot be assembled on %s/%s; use a native target or a matching container", c.Target, runtime.GOOS, runtime.GOARCH)

@@ -18,25 +18,29 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
+	"github.com/ugurkorkmaz/qbe-go/arch/riscv64"
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
 const outputLimit = 256 << 10
 
-// Target returns the native integration-test target. On amd64 the Linux
-// System V backend is used; on arm64 QBE_TARGET can force "arm64"
-// (ELF/AAPCS64) or "arm64_apple" (Mach-O), otherwise the host ABI is selected.
+// Target returns the native integration-test target. QBE_TARGET is an
+// explicit override checked first; otherwise the host ABI is selected:
+// amd64 on amd64 hosts, arm64 otherwise.
 func Target() arch.Target {
+	switch os.Getenv("QBE_TARGET") {
+	case "riscv64_linux":
+		return &riscv64.RISCV64Target{}
+	case "arm64_apple":
+		apple := runtime.GOOS == "darwin"
+		return &arm64.ARM64Target{Apple: apple}
+	case "arm64", "arm64_linux":
+		return &arm64.ARM64Target{Apple: runtime.GOOS == "darwin"}
+	}
 	if runtime.GOARCH == "amd64" {
 		return &amd64.AMD64Target{}
 	}
 	apple := runtime.GOOS == "darwin"
-	switch os.Getenv("QBE_TARGET") {
-	case "arm64_apple":
-		apple = true
-	case "arm64", "arm64_linux":
-		apple = false
-	}
 	return &arm64.ARM64Target{Apple: apple}
 }
 
@@ -63,6 +67,8 @@ func CompileSSAWithOptions(t testing.TB, ssa []byte, opts pipeline.Options) []by
 	case *arm64.ARM64Target:
 		t.Out = &out
 	case *amd64.AMD64Target:
+		t.Out = &out
+	case *riscv64.RISCV64Target:
 		t.Out = &out
 	}
 	if err := pipeline.CompileSSAWithOptions(ssa, target, opts); err != nil {
@@ -100,17 +106,33 @@ func Run(t testing.TB, asm []byte, stdin string) (string, int) {
 		t.Fatal(err)
 	}
 
+	target := Target()
+	cc := "cc"
+	ccArgs := []string{"-g"}
+	_, isCrossRISCV := target.(*riscv64.RISCV64Target)
+	if isCrossRISCV && runtime.GOARCH != "riscv64" {
+		cc = "riscv64-linux-gnu-gcc"
+		// Link statically: qemu-riscv64 is started without a guest sysroot,
+		// so a dynamic RISC-V loader cannot be found.
+		ccArgs = append(ccArgs, "-static")
+	}
+
 	ccCtx, ccCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer ccCancel()
-	ccCmd := exec.CommandContext(ccCtx, "cc", "-g", "-o", exePath, asmPath)
+	ccCmd := exec.CommandContext(ccCtx, cc, append(ccArgs, "-o", exePath, asmPath)...)
 	if out, err := limitedRun(ccCtx, ccCmd); err != nil {
 		t.Fatalf("link failed: %v\n%s", err, out)
 	}
 
 	runCtx, runCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer runCancel()
-	runCmd := exec.CommandContext(runCtx, "/bin/sh", "-c",
-		`ulimit -t 3; ulimit -f 64; exec "$1" a b c`, "sh", exePath)
+	var runCmd *exec.Cmd
+	if isCrossRISCV && runtime.GOARCH != "riscv64" {
+		runCmd = exec.CommandContext(runCtx, "qemu-riscv64", exePath, "a", "b", "c")
+	} else {
+		runCmd = exec.CommandContext(runCtx, "/bin/sh", "-c",
+			`ulimit -t 3; ulimit -f 64; exec "$1" a b c`, "sh", exePath)
+	}
 	runCmd.Stdin = strings.NewReader(stdin)
 	out, err := limitedRun(runCtx, runCmd)
 	if runCtx.Err() != nil {

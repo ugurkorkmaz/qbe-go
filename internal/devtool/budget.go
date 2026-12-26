@@ -103,12 +103,17 @@ func RunBudget(c *Config, corpus, normal, bf []string, opts BudgetOptions) error
 		}
 		defer os.Remove(emptyPath)
 
-		floorGo, floorC, err := measureCompilePair(c, emptyPath, 3, 15)
+		rounds, err := budgetRounds(c)
 		if err != nil {
 			return err
 		}
 
-		normalGo, normalC, err := measureWork(c, normal, floorGo, floorC, 7)
+		floorGo, floorC, err := measureCompilePair(c, emptyPath, 3, rounds)
+		if err != nil {
+			return err
+		}
+
+		normalGo, normalC, err := measureWork(c, normal, floorGo, floorC, rounds)
 		if err != nil {
 			return err
 		}
@@ -123,7 +128,7 @@ func RunBudget(c *Config, corpus, normal, bf []string, opts BudgetOptions) error
 		check.print(w)
 
 		if len(bf) > 0 {
-			bfGo, bfC, err := measureWork(c, bf, floorGo, floorC, 9)
+			bfGo, bfC, err := measureWork(c, bf, floorGo, floorC, rounds)
 			if err != nil {
 				return err
 			}
@@ -160,33 +165,47 @@ func RunBudget(c *Config, corpus, normal, bf []string, opts BudgetOptions) error
 	return nil
 }
 
+// budgetRounds returns the number of timed rounds per workload. It is the
+// single source for -iters so every budget measurement honors the same count.
+func budgetRounds(c *Config) (int, error) {
+	if c.Iterations < 1 {
+		return 0, fmt.Errorf("-iters must be at least 1, got %d", c.Iterations)
+	}
+	return c.Iterations, nil
+}
+
 // measureWork returns compile-work totals for the selected workloads. CPU time
 // is used instead of wall time because process scheduling makes wall-time
 // ratios unnecessarily noisy on shared CI hosts.
+//
+// Per-workload values subtract the startup floor individually (used for the
+// single-file ratios). The "total" subtracts the floor once from the summed
+// samples, so the startup floor's measurement noise is not clamped to zero
+// separately for every tiny workload.
 func measureWork(c *Config, names []string, floorGo, floorC compileSample, rounds int) (map[string]time.Duration, map[string]time.Duration, error) {
-	if rounds < 5 {
-		rounds = 5
-	}
 	goWork := make(map[string]time.Duration, len(names))
 	cWork := make(map[string]time.Duration, len(names))
-	var goTotal, cTotal time.Duration
+	var goSum, cSum time.Duration
 	for _, name := range names {
 		g, cs, err := measureCompilePair(c, c.workloadPath(name), 3, rounds)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", name, err)
 		}
-		gw := subtractFloor(g.cpu, floorGo.cpu)
-		cw := subtractFloor(cs.cpu, floorC.cpu)
-		goWork[name] = gw
-		cWork[name] = cw
-		goTotal += gw
-		cTotal += cw
+		goWork[name] = subtractFloor(g.cpu, floorGo.cpu)
+		cWork[name] = subtractFloor(cs.cpu, floorC.cpu)
+		goSum += g.cpu
+		cSum += cs.cpu
 	}
 	if len(names) > 0 {
-		goWork["total"] = goTotal
-		cWork["total"] = cTotal
+		goWork["total"] = aggregateWork(goSum, len(names), floorGo.cpu)
+		cWork["total"] = aggregateWork(cSum, len(names), floorC.cpu)
 	}
 	return goWork, cWork, nil
+}
+
+// aggregateWork removes n startup floors from the summed workload samples.
+func aggregateWork(sum time.Duration, n int, floor time.Duration) time.Duration {
+	return subtractFloor(sum, time.Duration(n)*floor)
 }
 
 func subtractFloor(value, floor time.Duration) time.Duration {

@@ -15,6 +15,7 @@ import (
 	"github.com/ugurkorkmaz/qbe-go/arch"
 	"github.com/ugurkorkmaz/qbe-go/arch/amd64"
 	"github.com/ugurkorkmaz/qbe-go/arch/arm64"
+	"github.com/ugurkorkmaz/qbe-go/arch/riscv64"
 	"github.com/ugurkorkmaz/qbe-go/pipeline"
 )
 
@@ -88,6 +89,12 @@ func compile(_ js.Value, args []js.Value) (result any) {
 		if debug {
 			t.SourceFile = "playground.ssa"
 		}
+	case *riscv64.RISCV64Target:
+		t.Out = &out
+		t.Debug = debug
+		if debug {
+			t.SourceFile = "playground.ssa"
+		}
 	}
 
 	start := time.Now()
@@ -116,6 +123,8 @@ func newTarget(name string, debug bool) (arch.Target, error) {
 		return &arm64.ARM64Target{Apple: true, Debug: debug}, nil
 	case "amd64", "amd64_sysv":
 		return &amd64.AMD64Target{Debug: debug}, nil
+	case "riscv64":
+		return &riscv64.RISCV64Target{Debug: debug}, nil
 	default:
 		return nil, fmt.Errorf("unsupported target %q", name)
 	}
