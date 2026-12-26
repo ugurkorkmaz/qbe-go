@@ -95,6 +95,7 @@ jobs:
         env:
           CPROC: ${{ runner.temp }}/cproc/cproc
           CPROC_SOURCE: ${{ runner.temp }}/cproc
+          QBE_TARGET: "riscv64_linux"
         run: go test -count=1 ./test/cproc -v
       - name: Compile and assemble tests
         env:
