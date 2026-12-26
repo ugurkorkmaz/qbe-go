@@ -65,7 +65,9 @@ func (t *RISCV64Target) Emit(f *ir.Function, globals []string) error {
 		if i+1 < len(f.Blocks) {
 			next = f.Blocks[i+1]
 		}
-		t.emitJump(b, f, next, stackSize, useFrame)
+		if err := t.emitJump(b, f, next, stackSize, useFrame); err != nil {
+			return err
+		}
 	}
 
 	// Epilogue: restore callee-saved registers and return
@@ -447,7 +449,7 @@ func (t *RISCV64Target) emitComparison(ins ir.Instruction, f *ir.Function) {
 }
 
 // emitJump writes the block terminator for RISC-V.
-func (t *RISCV64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stackSize int, useFrame bool) {
+func (t *RISCV64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, stackSize int, useFrame bool) error {
 	lblPrefix := ".L"
 
 	switch b.Jmp.Type {
@@ -491,22 +493,23 @@ func (t *RISCV64Target) emitJump(b *ir.Block, f *ir.Function, next *ir.Block, st
 			if target != next {
 				fmt.Fprintf(t.w(), "\tbeq %s, zero, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, target.Id)
 			}
-			return
+			return nil
 		}
 		switch {
 		case b.S1 == next:
-			fmt.Fprintf(t.w(), "\tbnz %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S2.Id)
+			fmt.Fprintf(t.w(), "\tbnez %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S2.Id)
 		case b.S2 == next:
 			fmt.Fprintf(t.w(), "\tbeq %s, zero, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S1.Id)
 		default:
-			fmt.Fprintf(t.w(), "\tbnz %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S1.Id)
+			fmt.Fprintf(t.w(), "\tbnez %s, %s%s_%d\n", t.formatRef(b.Jmp.Arg, ir.Kl, f), lblPrefix, f.Name, b.S1.Id)
 			fmt.Fprintf(t.w(), "\tj %s%s_%d\n", lblPrefix, f.Name, b.S2.Id)
 		}
 	case ir.Jretc:
-		fmt.Fprintf(t.w(), "\tfail: aggregate returns are not supported\n")
+		return fmt.Errorf("riscv64: aggregate returns are not supported")
 	default:
-		fmt.Fprintf(t.w(), "\tfail: unsupported terminator %v\n", b.Jmp.Type)
+		return fmt.Errorf("riscv64: unsupported terminator %v", b.Jmp.Type)
 	}
+	return nil
 }
 
 // emitCopy emits a copy instruction, eliminating redundant copies where dst == src.
