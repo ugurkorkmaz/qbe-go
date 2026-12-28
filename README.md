@@ -13,18 +13,21 @@ Small enough to learn from. Real enough to build on.
 
 </div>
 
-QBE-Go turns [QBE](https://c9x.me/compile/)'s compact SSA intermediate
-language into native assembly for **Apple Silicon**, **Linux ARM64**, and
-**Linux x86-64**. It is a complete backend pipeline: parser, analyses,
-optimizer, spiller, register allocator, ABI lowering, and emitter. The compiler
-is written with the Go standard library alone. No CGO, no third-party modules,
-no hidden code generator.
+QBE-Go is a **QBE compiler backend written in pure Go**. The Go library and CLI
+compile [QBE](https://c9x.me/compile/) IR (`.ssa`), a compact SSA intermediate
+language, into native assembly for **Apple Silicon (macOS ARM64)**, **Linux
+ARM64**, and **Linux AMD64 (x86-64)**, plus a staged **RISC-V** backend. Its
+complete pipeline includes a parser, analyses, optimizer, spiller, register
+allocator, ABI lowering, and emitter, all using the Go standard library alone:
+no CGO, no third-party modules, and no hidden code generator.
 
-Use it as a standalone compiler, embed it as a library, or read it end-to-end to
-see how a real backend fits together.
+Use QBE-Go as a standalone command-line compiler, embed it as a Go library, or
+try the browser playground. The codebase is readable end-to-end for learning
+how a real compiler backend fits together.
 
 > **Status: v0.18.0, pre-1.0.** macOS ARM64 is the primary target; Linux ARM64
-> and Linux AMD64 are supported and CI-tested. QBE-Go passes the 59-test
+> and Linux AMD64 are supported and CI-tested; RISC-V (`riscv64`) is staged and
+> limited to a small integer scalar subset with direct calls. QBE-Go passes the 59-test
 > upstream-derived corpus on ARM64, 61 tests on AMD64, cproc's C integration
 > suite, and all 39 tests in Hare's own test suite. Runtime performance is at
 > parity with C QBE on representative workloads. The public API may still
@@ -32,11 +35,11 @@ see how a real backend fits together.
 
 **Try it in the browser:** [QBE-Go Playground](https://ugurkorkmaz.github.io/qbe-go/)
 
-**Jump to:** [Quick start](#quick-start) · [Playground](#browser-playground) · [Targets](#targets) · [Performance](#performance) · [Library use](#use-as-a-library) · [Documentation](#documentation)
+**Jump to:** [Quick start](#quick-start-compile-qbe-ir-to-assembly) · [Playground](#can-i-try-qbe-go-in-the-browser) · [Targets](#which-targets-does-qbe-go-support) · [Performance](#how-does-qbe-go-perform) · [Library use](#how-do-i-use-qbe-go-as-a-go-library) · [FAQ](#qbe-go-faq) · [Documentation](#documentation)
 
 ---
 
-## Why QBE-Go?
+## Why use QBE-Go?
 
 - **Pure Go, zero dependencies.** The compiler has no CGO and no external Go
   modules. A C compiler is only needed to assemble and link the generated
@@ -57,7 +60,7 @@ see how a real backend fits together.
 - **Hackable by design.** Every stage is a package you can call directly,
   replace, or study. The IR is small, explicit, and documented.
 
-## Quick start
+## Quick start: compile QBE IR to assembly
 
 ### Requirements
 
@@ -152,7 +155,7 @@ runs it:
 Hello from QBE-Go!
 ```
 
-### Browser playground
+### Can I try QBE-Go in the browser?
 
 The same compiler also runs in the browser through WebAssembly:
 
@@ -181,22 +184,22 @@ go test ./bench -bench . -benchmem
 
 ---
 
-## At a glance
+## QBE-Go at a glance
 
 | | |
 |---|---|
 | **Latest release** | v0.18.0 |
 | **Language** | Go 1.25.5+ |
 | **Primary target** | `darwin/arm64` (`arm64_apple`) |
-| **Other targets** | `linux/arm64` (`arm64`), `linux/amd64` (`amd64`) |
+| **Other targets** | `linux/arm64` (`arm64`), `linux/amd64` (`amd64`), staged `linux/riscv64` (`riscv64`) |
 | **Input** | QBE `.ssa` text or the Go builder API |
-| **Output** | ARM64 Mach-O/ELF assembly, AMD64 ELF assembly |
+| **Output** | ARM64 Mach-O/ELF assembly, AMD64 ELF assembly, staged RISC-V ELF assembly |
 | **Dependencies** | Go standard library only |
 | **C compiler** | Only for assembling/linking tests and generated programs |
 | **Tests** | 59-test ARM64 corpus, 61-test AMD64 corpus, cproc, Hare 39/39 |
 | **License** | Apache 2.0 |
 
-## How it works
+## How does the QBE-Go compiler work?
 
 ```text
  QBE .ssa
@@ -225,14 +228,15 @@ this:
 The pipeline is described stage by stage in
 [`docs/architecture.md`](docs/architecture.md).
 
-## Targets
+## Which targets does QBE-Go support?
 
 | Target | CLI name | Status | What it covers |
 |---|---|---|---|
 | macOS ARM64 | `arm64_apple` | **Primary** | Mach-O, Apple ARM64 ABI, `@PAGE`/`@PAGEOFF`, TLS descriptors, Apple variadics, `env` in `x9` |
 | Linux ARM64 | `arm64` | **Supported** | ELF/AAPCS64, PIE executables, startup-loaded shared libraries, initial-exec TLS |
 | Linux AMD64 | `amd64`, `amd64_sysv` | **Supported** | System V ABI, register/stack aggregates, `sret`, variadics, PIE/shared-library data addressing, initial-exec TLS |
-| Other targets | — | Not implemented | Windows, RISC-V, 32-bit targets |
+| Linux RISC-V 64 | `riscv64` | **Staged** | Limited integer scalar subset and direct calls; no floating-point, aggregates, variadics, or stack arguments. Linux QEMU smoke test exists |
+| Other targets | — | Not implemented | Windows, 32-bit targets |
 
 List them from the CLI:
 
@@ -240,7 +244,7 @@ List them from the CLI:
 ./qbe-go -targets
 ```
 
-## Performance
+## How does QBE-Go perform?
 
 All ratios are QBE-Go divided by C QBE 1.3, so **lower is better**. Measurements
 come from an Apple M1 development machine (December 2026); absolute times will
@@ -266,7 +270,7 @@ compile and reduced the total compile-work ratio from about 4.8x to roughly
 1.5x. See
 [`docs/performance.md`](docs/performance.md) for methodology and raw numbers.
 
-## Used with real frontends
+## Which language frontends work with QBE-Go?
 
 QBE-Go is not only tested on hand-written IR. It compiles output from real
 language frontends:
@@ -277,14 +281,16 @@ language frontends:
 - **Hare** uses QBE as its backend. CI builds a pinned `harec` and runs Hare's
   complete test suite through QBE-Go: **39/39 tests pass on both AMD64 and
   ARM64**.
-- **Brainfuck** is a small test-only frontend in `test/frontends/bf`. It is a
-  worked example of emitting QBE IR from another language and running it
-  through the normal pipeline.
+- **Brainfuck** is a small test-only frontend in `test/frontends/bf`. Its `bfc`
+  CLI (`test/frontends/bf/cmd/bfc`) compiles Brainfuck and can emit SSA with
+  `-S` (defaulting to ARM64 assembly). It is a worked example of emitting QBE IR
+  from another language and running it through the normal pipeline; see
+  [`docs/testing.md`](docs/testing.md).
 
 If you are writing a frontend, QBE-Go gives you a compact IR, a parser for
 existing `.ssa`, and a reusable `pipeline` package.
 
-## Use as a library
+## How do I use QBE-Go as a Go library?
 
 Compile parsed `.ssa` input with the same pipeline as the CLI:
 
@@ -332,7 +338,7 @@ qbe-go [options] <input.ssa | ->
 | Flag | Default | Description |
 |---|---|---|
 | `-o` | stdout | Output file; use `-` for stdout. File output is written atomically after a successful compile. |
-| `-t` | host target | `arm64_apple`, `arm64`, or `amd64` (`amd64_sysv` is an alias). Use `-targets` to list them. |
+| `-t` | host target | `arm64_apple`, `arm64`, `amd64`, or staged `riscv64` (`amd64_sysv` is an alias). Use `-targets` to list them. |
 | `-O0` | off | Disable the optimization pipeline. |
 | `-O1` | on | Enable optimizations. |
 | `-g` | off | Emit `.file`/`.loc` source line directives. |
@@ -395,13 +401,13 @@ startup floor. `bench runtime` checks output parity and reports child-process
 CPU time. `bench budget` enforces the CI ceilings for corpus size and compile
 work. Run `go run ./cmd/qbe-dev bench <command> -h` for flags.
 
-## How QBE-Go compares
+## How does QBE-Go compare with C QBE?
 
 | | C QBE 1.3 | QBE-Go |
 |---|---|---|
 | Implementation | C99 | Go |
 | Input | `.ssa` text | `.ssa` text + Builder API |
-| Targets | AMD64, ARM64, RISC-V | ARM64 Apple/Linux, Linux AMD64 |
+| Targets | AMD64, ARM64, RISC-V | ARM64 Apple/Linux, Linux AMD64, staged RISC-V |
 | Dependencies | libc | Go standard library |
 | Aggregates | Full | AAPCS64 aggregates/HFAs; SysV AMD64 register, memory, and `sret` |
 | Variadics | Full | ARM64 and SysV AMD64 calls/definitions |
@@ -420,8 +426,10 @@ known exclusions, and roadmap.
 
 - **Pre-1.0.** Package APIs may change before v1.0. Pin a release if you depend
   on them.
-- **Target scope.** Windows, RISC-V, and 32-bit targets are not implemented.
-  AMD64 support is Linux/System V only.
+- **Target scope.** Windows and 32-bit targets are not implemented. AMD64
+  support is Linux/System V only. RISC-V (`riscv64`) is staged: it covers only a
+  limited integer scalar subset and direct calls, with no floating-point,
+  aggregates, variadics, or stack arguments.
 - **TLS scope.** Initial-exec TLS works for executables and startup-loaded
   shared libraries. General-dynamic TLS for `dlopen`/plugins is not implemented.
 - **Conservative alias analysis.** GVN and memory optimization use alias roots,
@@ -469,7 +477,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the development workflow,
 [`SECURITY.md`](SECURITY.md) for private vulnerability reporting, and
 [`docs/stability.md`](docs/stability.md) for the public API and release policy.
 
-## FAQ
+## QBE-Go FAQ
 
 ### Is QBE-Go production-ready?
 
@@ -483,10 +491,40 @@ v1.0.
 No CGO. The compiler and library are pure Go. A C compiler is only needed to
 assemble and link generated assembly, and to run the integration tests.
 
+### How is QBE-Go different from the original C QBE?
+
+QBE-Go is an independent backend implementation in Go, focused on readability
+and hackability. It follows QBE's IR and implements the subset exercised by the
+upstream corpus, cproc, and Hare rather than every QBE feature. See
+[How does QBE-Go compare with C QBE?](#how-does-qbe-go-compare-with-c-qbe) and
+[`docs/compatibility.md`](docs/compatibility.md).
+
 ### Can I use it on Linux?
 
 Yes. Use `-t arm64` for Linux ARM64 or `-t amd64` for Linux x86-64. Both
 targets support PIE executables and startup-loaded shared libraries.
+
+### Can I use QBE-Go as a Go library?
+
+Yes. The parser, IR, analyses, optimizations, code generator, and target
+backends are exposed as Go packages. For parsed `.ssa` input, the recommended
+embedding path is `pipeline.CompileSSA`; see
+[How do I use QBE-Go as a Go library?](#how-do-i-use-qbe-go-as-a-go-library)
+and [`docs/library.md`](docs/library.md).
+
+### Does QBE-Go compile C or other languages directly?
+
+No. QBE-Go compiles QBE IR. A language frontend must lower its source language
+to `.ssa` first: cproc does this for C11, and Hare's `harec` does it for Hare.
+Both are tested end-to-end in CI; there is also a small Brainfuck example
+frontend.
+
+### Can I try QBE-Go without installing it?
+
+Yes. The [QBE-Go Playground](https://ugurkorkmaz.github.io/qbe-go/) compiles QBE
+IR to assembly in the browser with WebAssembly. You can also run the playground
+locally with `go run ./cmd/qbe-dev playground -serve`; see
+[`web/README.md`](web/README.md).
 
 ### How do I add a new backend?
 
